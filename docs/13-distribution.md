@@ -144,8 +144,13 @@ publish:
   provider: github
   owner: tiendunglaptrinh
   repo: knowledge-hub
-  releaseType: release
+  releaseType: draft
 ```
+
+**`releaseType: draft` is load-bearing, not a default left in place.** It is what makes the
+paragraph below true: the upload lands in a release nobody can see, and a human clicks *Publish*
+after checking it. `releaseType: release` — which 0.2.0 was published with, before this was
+corrected — puts every build in front of every user the moment the upload finishes.
 
 ### The policy, and why
 

@@ -19,7 +19,13 @@ publish:
   provider: github
   owner: tiendunglaptrinh
   repo: knowledge-hub
-  releaseType: release
+  # `draft` — electron-builder's own default, and restored here deliberately.
+  # `--publish always` then uploads into a draft that nobody can see until it is
+  # published on GitHub by hand. That click is the safety catch: build, install
+  # the artefact on a machine that has never run the app, *then* release it.
+  # `release` would put every build in front of every user the moment the upload
+  # finished, with no step in between.
+  releaseType: draft
 
 # Only these paths enter the application bundle. Source .ts files, docs and the
 # vault are deliberately excluded — the vault lives outside the app so it
