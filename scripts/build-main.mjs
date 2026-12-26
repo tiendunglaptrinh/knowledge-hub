@@ -20,7 +20,6 @@ const OUT_DIR = path.join(ROOT, 'dist', 'main')
 const EXTERNAL = [
   'electron',
   'better-sqlite3', // native .node binding, cannot be bundled
-  'mammoth', // pulls in a large tree of CJS deps; cheaper to require at runtime
   // Resolves `app-update.yml` and a handful of its own modules by dynamic
   // require at runtime; inlining it into one file breaks both.
   'electron-updater',

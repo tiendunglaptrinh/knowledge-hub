@@ -1,5 +1,9 @@
 # 07 · Security
 
+> **Written for 0.2.** Version 0.3 removed categories, items and assets and added deadlines, so parts
+> of this document no longer match the code. See [ADR 0010](adr/0010-a-calendar-not-a-library.md) and
+> the [changelog](../CHANGELOG.md); where they disagree with this page, they are right.
+
 ## Threat model
 
 A single-user, offline desktop application has a narrow but real threat surface. Being explicit

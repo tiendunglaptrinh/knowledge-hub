@@ -59,6 +59,9 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
     )
   }
 
+  if (fromVersion > 0 && fromVersion < LATEST_SCHEMA_VERSION) {
+    backupBeforeMigration(db, databasePath, fromVersion)
+  }
   migrate(db, fromVersion)
 
   return { db, fromVersion, toVersion: LATEST_SCHEMA_VERSION }
@@ -72,6 +75,24 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
 export function currentVersion(db: Db): number {
   const rows = db.pragma('user_version') as Array<{ user_version: number }>
   return rows[0]?.user_version ?? 0
+}
+
+/**
+ * A copy of the vault's index as the previous version left it.
+ *
+ * Migrations only go forward, so without this an upgrade could not be undone:
+ * the older application refuses a vault it does not understand. `VACUUM INTO`
+ * includes whatever is still in the WAL, which copying the file would miss.
+ */
+function backupBeforeMigration(db: Db, databasePath: string, fromVersion: number): void {
+  const target = `${databasePath}.bak-v${fromVersion}`
+  if (fs.existsSync(target)) return // an earlier, interrupted attempt made it
+  // Written under a temporary name so a half-finished copy is never mistaken
+  // for a backup.
+  const partial = `${target}.partial`
+  fs.rmSync(partial, { force: true })
+  db.prepare('VACUUM INTO ?').run(partial)
+  fs.renameSync(partial, target)
 }
 
 function migrate(db: Db, fromVersion: number): void {

@@ -1,5 +1,9 @@
 # 13 · Distribution
 
+> **Written for 0.2.** Version 0.3 removed categories, items and assets and added deadlines, so parts
+> of this document no longer match the code. See [ADR 0010](adr/0010-a-calendar-not-a-library.md) and
+> the [changelog](../CHANGELOG.md); where they disagree with this page, they are right.
+
 How to turn the source into something another person can install, and what that person
 experiences. Read [09-development.md](09-development.md) first for the build pipeline itself.
 

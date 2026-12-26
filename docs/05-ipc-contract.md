@@ -1,5 +1,9 @@
 # 05 · IPC contract
 
+> **Written for 0.2.** Version 0.3 removed categories, items and assets and added deadlines, so parts
+> of this document no longer match the code. See [ADR 0010](adr/0010-a-calendar-not-a-library.md) and
+> the [changelog](../CHANGELOG.md); where they disagree with this page, they are right.
+
 There is no HTTP server here, so `ipcMain.handle` channels play the role REST endpoints play in
 a web application. Treating them as a versioned contract — rather than as ad-hoc callbacks — is
 what keeps the renderer swappable and the main process reviewable.

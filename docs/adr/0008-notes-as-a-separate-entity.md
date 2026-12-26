@@ -1,6 +1,6 @@
 # 0008 · Notes are a separate entity, not an item without files
 
-**Status:** Accepted
+**Status:** Accepted; dated notes replaced by deadlines in [ADR 0010](0010-a-calendar-not-a-library.md)
 **Date:** 2026-08-02
 
 ## Context

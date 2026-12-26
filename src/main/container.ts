@@ -17,20 +17,14 @@
 
 import type { AppConfig } from './config'
 import { openDatabase, type Db } from '../storage/database'
-import { FsAssetStore } from '../storage/fs/asset-store'
 import { FsNoteStore } from '../storage/fs/note-store'
-import { SqliteAssetRepository } from '../storage/sqlite/asset.repository'
-import { SqliteCategoryRepository } from '../storage/sqlite/category.repository'
+import { probeVault } from '../storage/fs/vault-path'
 import { SqliteChecklistRepository } from '../storage/sqlite/checklist.repository'
-import { SqliteItemRepository } from '../storage/sqlite/item.repository'
+import { SqliteDeadlineRepository } from '../storage/sqlite/deadline.repository'
 import { SqliteNoteRepository } from '../storage/sqlite/note.repository'
-import { SqliteTagRepository } from '../storage/sqlite/tag.repository'
 import type { UnitOfWork } from '../core/ports/repositories'
-import { AssetService } from '../modules/asset/asset.service'
-import { CategoryService } from '../modules/category/category.service'
 import { ChecklistService } from '../modules/checklist/checklist.service'
-import { DocumentService } from '../modules/document/document.service'
-import { ItemService } from '../modules/item/item.service'
+import { DeadlineService } from '../modules/deadline/deadline.service'
 import { NoteService } from '../modules/note/note.service'
 import { VaultService } from '../modules/vault/vault.service'
 import { UpdateService } from './updater'
@@ -39,24 +33,17 @@ import { logger } from './logger'
 export interface Container {
   config: AppConfig
   db: Db
-  store: FsAssetStore
-  noteStore: FsNoteStore
-  categories: CategoryService
-  items: ItemService
+  deadlines: DeadlineService
   notes: NoteService
   checklists: ChecklistService
-  assets: AssetService
-  documents: DocumentService
   vault: VaultService
   updates: UpdateService
   dispose(): void
 }
 
 export async function createContainer(config: AppConfig): Promise<Container> {
-  const store = new FsAssetStore(config.dataDir)
-  await store.init()
+  await probeVault(config.dataDir)
 
-  // After the asset store, which is what proves the vault is writable at all.
   const noteStore = new FsNoteStore(config.dataDir)
   await noteStore.init()
 
@@ -65,10 +52,7 @@ export async function createContainer(config: AppConfig): Promise<Container> {
     logger.info(`database migrated from schema v${fromVersion} to v${toVersion}`)
   }
 
-  const categoryRepo = new SqliteCategoryRepository(db)
-  const itemRepo = new SqliteItemRepository(db)
-  const tagRepo = new SqliteTagRepository(db)
-  const assetRepo = new SqliteAssetRepository(db)
+  const deadlineRepo = new SqliteDeadlineRepository(db)
   const noteRepo = new SqliteNoteRepository(db)
   const checklistRepo = new SqliteChecklistRepository(db)
 
@@ -77,40 +61,23 @@ export async function createContainer(config: AppConfig): Promise<Container> {
   // freely without tracking depth themselves.
   const uow: UnitOfWork = { run: (work) => db.transaction(work)() }
 
-  const documents = new DocumentService(store)
-  const assets = new AssetService(assetRepo, store)
-  const categories = new CategoryService(categoryRepo)
-  const items = new ItemService(
-    itemRepo,
-    tagRepo,
-    assetRepo,
-    store,
-    uow,
-    categories,
-    assets,
-    documents,
-  )
+  const deadlines = new DeadlineService(deadlineRepo, uow)
   const notes = new NoteService(noteRepo, noteStore, uow)
   const checklists = new ChecklistService(checklistRepo, uow)
-  const vault = new VaultService(db, assetRepo, store, noteStore, config.databasePath)
+  const vault = new VaultService(db, noteStore.rootDir)
 
   // Not given the database or the vault: an update concerns the application
   // binary, and nothing it does touches the user's data.
   const updates = new UpdateService(UpdateService.isSupported())
 
-  logger.info(`vault ready at ${store.rootDir}`)
+  logger.info(`vault ready at ${noteStore.rootDir}`)
 
   return {
     config,
     db,
-    store,
-    noteStore,
-    categories,
-    items,
+    deadlines,
     notes,
     checklists,
-    assets,
-    documents,
     vault,
     updates,
     dispose() {

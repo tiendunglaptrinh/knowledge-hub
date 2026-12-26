@@ -17,34 +17,25 @@
 
 import type { SerializedError } from './errors'
 import type {
-  AddAssetsInput,
   AddChecklistTaskInput,
-  Asset,
-  CategorySummary,
+  CarryOverInput,
   ChecklistDetail,
   ChecklistListInput,
   ChecklistStats,
   ChecklistStatsInput,
   ChecklistSummary,
-  ComposeAssetInput,
-  CreateCategoryInput,
   CreateChecklistInput,
-  CreateItemInput,
+  CreateDeadlineInput,
   CreateNoteInput,
-  ItemDetail,
-  ItemSummary,
+  Deadline,
+  DeleteDeadlineInput,
   MoveChecklistTaskInput,
   Note,
   NoteListInput,
   NoteSummary,
-  PickedFile,
-  RenderedAsset,
-  SearchInput,
-  UpdateAssetTextInput,
-  UpdateCategoryInput,
   UpdateChecklistInput,
   UpdateChecklistTaskInput,
-  UpdateItemInput,
+  UpdateDeadlineInput,
   UpdateNoteInput,
   UpdateState,
   VaultInfo,
@@ -58,18 +49,10 @@ import type {
 export type Result<T> = { ok: true; data: T } | { ok: false; error: SerializedError }
 
 export const IpcChannel = {
-  categoryList: 'category:list',
-  categoryCreate: 'category:create',
-  categoryUpdate: 'category:update',
-  categoryDelete: 'category:delete',
-
-  itemListByCategory: 'item:listByCategory',
-  itemRecent: 'item:recent',
-  itemGet: 'item:get',
-  itemCreate: 'item:create',
-  itemUpdate: 'item:update',
-  itemDelete: 'item:delete',
-  itemSearch: 'item:search',
+  deadlineList: 'deadline:list',
+  deadlineCreate: 'deadline:create',
+  deadlineUpdate: 'deadline:update',
+  deadlineDelete: 'deadline:delete',
 
   noteList: 'note:list',
   noteGet: 'note:get',
@@ -84,20 +67,12 @@ export const IpcChannel = {
   checklistUpdate: 'checklist:update',
   checklistDelete: 'checklist:delete',
   checklistStats: 'checklist:stats',
+  checklistCarryOver: 'checklist:carryOver',
 
   checklistTaskAdd: 'checklist:taskAdd',
   checklistTaskUpdate: 'checklist:taskUpdate',
   checklistTaskDelete: 'checklist:taskDelete',
   checklistTaskMove: 'checklist:taskMove',
-
-  assetPick: 'asset:pick',
-  assetAdd: 'asset:add',
-  assetCompose: 'asset:compose',
-  assetUpdateText: 'asset:updateText',
-  assetDelete: 'asset:delete',
-  assetRender: 'asset:render',
-  assetOpenExternal: 'asset:openExternal',
-  assetRevealInFolder: 'asset:revealInFolder',
 
   vaultInfo: 'vault:info',
   vaultOpenFolder: 'vault:openFolder',
@@ -137,20 +112,12 @@ export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
  * `req: void` means the channel takes no argument.
  */
 export interface ApiMap {
-  [IpcChannel.categoryList]: { req: void; res: CategorySummary[] }
-  [IpcChannel.categoryCreate]: { req: CreateCategoryInput; res: CategorySummary }
-  [IpcChannel.categoryUpdate]: { req: UpdateCategoryInput; res: CategorySummary }
-  /** Refuses to delete a category that still holds items (CATEGORY_NOT_EMPTY). */
-  [IpcChannel.categoryDelete]: { req: { id: string }; res: { id: string } }
-
-  [IpcChannel.itemListByCategory]: { req: { categoryId: string }; res: ItemSummary[] }
-  [IpcChannel.itemRecent]: { req: { limit?: number }; res: ItemSummary[] }
-  [IpcChannel.itemGet]: { req: { id: string }; res: ItemDetail }
-  [IpcChannel.itemCreate]: { req: CreateItemInput; res: ItemDetail }
-  [IpcChannel.itemUpdate]: { req: UpdateItemInput; res: ItemDetail }
-  /** Cascades: removes the item's assets from disk and its FTS rows. */
-  [IpcChannel.itemDelete]: { req: { id: string }; res: { id: string } }
-  [IpcChannel.itemSearch]: { req: SearchInput; res: ItemSummary[] }
+  /** Every deadline, ascending by day then time. The renderer groups them. */
+  [IpcChannel.deadlineList]: { req: void; res: Deadline[] }
+  /** One row, or one per week when `repeatUntil` is set. */
+  [IpcChannel.deadlineCreate]: { req: CreateDeadlineInput; res: Deadline[] }
+  [IpcChannel.deadlineUpdate]: { req: UpdateDeadlineInput; res: Deadline }
+  [IpcChannel.deadlineDelete]: { req: DeleteDeadlineInput; res: { deleted: number } }
 
   /** Bodies are omitted — a list of fifty notes should not ship fifty bodies. */
   [IpcChannel.noteList]: { req: NoteListInput; res: NoteSummary[] }
@@ -165,13 +132,15 @@ export interface ApiMap {
   [IpcChannel.checklistGet]: { req: { id: string }; res: ChecklistDetail }
   /** `null` rather than an error: "today has no plan yet" is an ordinary state. */
   [IpcChannel.checklistGetByDay]: { req: { day: string }; res: ChecklistDetail | null }
-  /** Creates the plan and its tasks atomically; refuses an empty one. */
+  /** Creates the plan and its tasks atomically; refuses an empty daily one. */
   [IpcChannel.checklistCreate]: { req: CreateChecklistInput; res: ChecklistDetail }
   /** Metadata only. A daily plan's date is fixed once created. */
   [IpcChannel.checklistUpdate]: { req: UpdateChecklistInput; res: ChecklistDetail }
   /** Cascades: every task of the plan goes with it. */
   [IpcChannel.checklistDelete]: { req: { id: string }; res: { id: string } }
   [IpcChannel.checklistStats]: { req: ChecklistStatsInput; res: ChecklistStats }
+  /** Copies unfinished tasks forward; titles already there are skipped. */
+  [IpcChannel.checklistCarryOver]: { req: CarryOverInput; res: ChecklistDetail }
 
   /*
    * Every task channel answers with the whole plan rather than the one task it
@@ -181,24 +150,10 @@ export interface ApiMap {
    */
   [IpcChannel.checklistTaskAdd]: { req: AddChecklistTaskInput; res: ChecklistDetail }
   [IpcChannel.checklistTaskUpdate]: { req: UpdateChecklistTaskInput; res: ChecklistDetail }
-  /** Refuses to remove the last top-level task (CHECKLIST_EMPTY). */
-  [IpcChannel.checklistTaskDelete]: { req: { id: string }; res: ChecklistDetail }
+  /** `null` when this was a daily plan's last task: the plan went with it. */
+  [IpcChannel.checklistTaskDelete]: { req: { id: string }; res: ChecklistDetail | null }
   /** Reorders within one priority group; anything else is an error. */
   [IpcChannel.checklistTaskMove]: { req: MoveChecklistTaskInput; res: ChecklistDetail }
-
-  /** Opens the native file dialog. Returns [] when the user cancels. */
-  [IpcChannel.assetPick]: { req: void; res: PickedFile[] }
-  [IpcChannel.assetAdd]: { req: AddAssetsInput; res: Asset[] }
-  /** Writes a typed document into the vault as a new asset on an existing item. */
-  [IpcChannel.assetCompose]: { req: ComposeAssetInput; res: Asset }
-  /** Rewrites a `markdown` or `text` asset; `ASSET_NOT_EDITABLE` for anything else. */
-  [IpcChannel.assetUpdateText]: { req: UpdateAssetTextInput; res: Asset }
-  [IpcChannel.assetDelete]: { req: { id: string }; res: { id: string } }
-  [IpcChannel.assetRender]: { req: { id: string }; res: RenderedAsset }
-  /** Hands the file to the OS default application. */
-  [IpcChannel.assetOpenExternal]: { req: { id: string }; res: null }
-  /** Opens the containing folder and selects the file. */
-  [IpcChannel.assetRevealInFolder]: { req: { id: string }; res: null }
 
   [IpcChannel.vaultInfo]: { req: void; res: VaultInfo }
   [IpcChannel.vaultOpenFolder]: { req: void; res: null }
@@ -224,20 +179,11 @@ export const BRIDGE_KEY = 'knowledgeHub'
  * ergonomics in components; each method is a thin wrapper over one channel.
  */
 export interface KnowledgeHubBridge {
-  category: {
-    list(): Promise<Result<CategorySummary[]>>
-    create(input: CreateCategoryInput): Promise<Result<CategorySummary>>
-    update(input: UpdateCategoryInput): Promise<Result<CategorySummary>>
-    remove(id: string): Promise<Result<{ id: string }>>
-  }
-  item: {
-    listByCategory(categoryId: string): Promise<Result<ItemSummary[]>>
-    recent(limit?: number): Promise<Result<ItemSummary[]>>
-    get(id: string): Promise<Result<ItemDetail>>
-    create(input: CreateItemInput): Promise<Result<ItemDetail>>
-    update(input: UpdateItemInput): Promise<Result<ItemDetail>>
-    remove(id: string): Promise<Result<{ id: string }>>
-    search(input: SearchInput): Promise<Result<ItemSummary[]>>
+  deadline: {
+    list(): Promise<Result<Deadline[]>>
+    create(input: CreateDeadlineInput): Promise<Result<Deadline[]>>
+    update(input: UpdateDeadlineInput): Promise<Result<Deadline>>
+    remove(input: DeleteDeadlineInput): Promise<Result<{ deleted: number }>>
   }
   note: {
     list(input: NoteListInput): Promise<Result<NoteSummary[]>>
@@ -254,26 +200,12 @@ export interface KnowledgeHubBridge {
     update(input: UpdateChecklistInput): Promise<Result<ChecklistDetail>>
     remove(id: string): Promise<Result<{ id: string }>>
     stats(input: ChecklistStatsInput): Promise<Result<ChecklistStats>>
+    carryOver(input: CarryOverInput): Promise<Result<ChecklistDetail>>
 
     addTask(input: AddChecklistTaskInput): Promise<Result<ChecklistDetail>>
     updateTask(input: UpdateChecklistTaskInput): Promise<Result<ChecklistDetail>>
-    removeTask(id: string): Promise<Result<ChecklistDetail>>
+    removeTask(id: string): Promise<Result<ChecklistDetail | null>>
     moveTask(input: MoveChecklistTaskInput): Promise<Result<ChecklistDetail>>
-  }
-  asset: {
-    pick(): Promise<Result<PickedFile[]>>
-    add(input: AddAssetsInput): Promise<Result<Asset[]>>
-    compose(input: ComposeAssetInput): Promise<Result<Asset>>
-    updateText(input: UpdateAssetTextInput): Promise<Result<Asset>>
-    remove(id: string): Promise<Result<{ id: string }>>
-    render(id: string): Promise<Result<RenderedAsset>>
-    openExternal(id: string): Promise<Result<null>>
-    revealInFolder(id: string): Promise<Result<null>>
-    /**
-     * Resolves the absolute path of a file dropped onto the window.
-     * Electron removed `File.path` in v32; this wraps `webUtils`.
-     */
-    pathForFile(file: File): string
   }
   vault: {
     info(): Promise<Result<VaultInfo>>
@@ -296,11 +228,6 @@ export interface KnowledgeHubBridge {
    * The window's own presentation. Not IPC: `webFrame` is available to a
    * sandboxed preload, so zoom is set in the renderer process directly and the
    * main process is not involved at all.
-   *
-   * This is the only mechanism that scales Chromium's built-in PDF viewer, an
-   * image, or a size expressed in pixels — a stylesheet in the renderer cannot
-   * reach inside an `<iframe>`. Everything the application draws itself is
-   * themed with CSS variables instead; see renderer/src/lib/prefs.tsx.
    */
   view: {
     /** 1 is unzoomed. Clamped by Electron to a sane range. */

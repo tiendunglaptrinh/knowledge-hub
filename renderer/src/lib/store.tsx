@@ -1,22 +1,18 @@
 'use client'
 
 /**
- * Application state.
+ * Application state: one reducer, one provider.
  *
- * One reducer and one provider for the whole UI. A single-window desktop app
- * with four screens does not need a state library, and keeping every mutation
- * in one file makes the data flow readable end to end:
+ *   component -> action -> bridge (IPC) -> state -> component
  *
- *   component -> action -> bridge (IPC) -> reducer -> component
- *
- * Components never call the bridge directly. That rule is what makes "after
- * any mutation the affected lists are refetched" enforceable in one place
- * rather than remembered at fifteen call sites.
+ * Components never call the bridge directly, which is what lets "after a
+ * change, reload what it affects" be decided here rather than at every call
+ * site. Actions read the current state through a ref, so a slow response is
+ * merged into what is on screen now, not into what was there when it was sent.
  */
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -27,751 +23,504 @@ import {
 
 import type {
   AddChecklistTaskInput,
-  CategorySummary,
   ChecklistDetail,
   ChecklistStats,
   ChecklistSummary,
-  ComposeAssetInput,
-  CreateChecklistInput,
-  CreateCategoryInput,
-  CreateItemInput,
-  CreateNoteInput,
-  ItemDetail,
-  ItemSummary,
+  CreateDeadlineInput,
+  Deadline,
   MoveChecklistTaskInput,
+  NewChecklistTask,
   Note,
   NoteKind,
   NoteSummary,
   UpdateChecklistInput,
   UpdateChecklistTaskInput,
-  UpdateItemInput,
+  UpdateDeadlineInput,
   UpdateNoteInput,
   UpdateState,
   VaultInfo,
 } from '@shared/types'
-import { documentFilename } from '@shared/text-format'
 import { bridge, codeOf, getBridge, unwrap } from './bridge'
-import { rangeFor, type StatsRange } from './checklists'
+import { addDays, dayOf, daysOfMonth, monthOf, timeOf, weekOf } from './days'
 import { messageFor } from './messages'
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
+export type View = 'deadlines' | 'checklists' | 'notes' | 'stats' | 'settings'
 
-/** Which list the main pane is showing. */
-export type View =
-  | { kind: 'recent' }
-  | { kind: 'category'; categoryId: string }
-  | { kind: 'search'; query: string }
-  | { kind: 'notes' }
-  | { kind: 'checklists' }
-  | { kind: 'settings' }
-
-export type Status = 'booting' | 'ready' | 'no-bridge'
-
-/** Where the collapsed/expanded choice survives a restart. */
-const SIDEBAR_KEY = 'kb.sidebar.collapsed'
+/** `month` is `YYYY-MM` for the daily chart, `YYYY` for the monthly one. */
+export interface StatsPeriod {
+  by: 'day' | 'month'
+  period: string
+}
 
 interface State {
-  status: Status
-  categories: CategorySummary[]
+  status: 'booting' | 'ready' | 'no-bridge'
   view: View
-  items: ItemSummary[]
-  itemsLoading: boolean
-  /** Detail pane; null when the list is showing. */
-  detail: ItemDetail | null
-  detailLoading: boolean
-  /**
-   * The asset the document editor is open on, if any. In the store rather
-   * than in the pane because creating a document has to be able to say
-   * "…and open the editor on it" across a view change.
-   */
-  editingAssetId: string | null
-  /** Note list for the notes view. */
-  notes: NoteSummary[]
-  notesLoading: boolean
-  /** Kind filter on the notes list; null means every kind. */
-  noteFilter: NoteKind | null
-  /** Free-text filter on the notes list. */
-  noteQuery: string
-  /** The note open in the editor; null when the list is showing. */
-  note: Note | null
-  noteLoading: boolean
-  /** Which window the checklist dashboard is reporting on. */
-  checklistRange: StatsRange
-  /** Dashboard tallies for that window; null until the first load. */
-  checklistStats: ChecklistStats | null
-  /** Daily plans inside the window, newest day first. */
-  dailyChecklists: ChecklistSummary[]
-  /** Every module plan, regardless of the window; see `ChecklistStats.module`. */
-  moduleChecklists: ChecklistSummary[]
-  checklistsLoading: boolean
-  /** The plan open in the full pane; null while the dashboard is showing. */
-  checklist: ChecklistDetail | null
-  checklistLoading: boolean
-  vaultInfo: VaultInfo | null
-  /**
-   * Where the update flow is. Null until the first state arrives from the main
-   * process — which is immediately, so the banner never flashes.
-   */
-  update: UpdateState | null
-  /** Transient banner text, cleared on the next successful action. */
+  /** Local calendar day and clock, refreshed twice a minute. */
+  today: string
+  now: string
   error: string | null
-  busy: boolean
-  sidebarCollapsed: boolean
+
+  deadlines: Deadline[]
+
+  checklistTab: 'day' | 'module'
+  /** The day on screen, its week's tallies, and its plan if it has one. */
+  day: string
+  week: ChecklistSummary[]
+  plan: ChecklistDetail | null
+  /** The most recent earlier plan with work left in it; only while on today. */
+  leftover: ChecklistDetail | null
+  modules: ChecklistSummary[]
+  module: ChecklistDetail | null
+
+  notes: NoteSummary[]
+  noteKind: NoteKind | null
+  noteQuery: string
+  note: Note | null
+
+  statsPeriod: StatsPeriod
+  stats: ChecklistStats | null
+
+  vaultInfo: VaultInfo | null
+  update: UpdateState | null
 }
 
-const initialState: State = {
-  status: 'booting',
-  categories: [],
-  view: { kind: 'recent' },
-  items: [],
-  itemsLoading: false,
-  detail: null,
-  detailLoading: false,
-  editingAssetId: null,
-  notes: [],
-  notesLoading: false,
-  noteFilter: null,
-  noteQuery: '',
-  note: null,
-  noteLoading: false,
-  checklistRange: 'week',
-  checklistStats: null,
-  dailyChecklists: [],
-  moduleChecklists: [],
-  checklistsLoading: false,
-  checklist: null,
-  checklistLoading: false,
-  vaultInfo: null,
-  update: null,
-  error: null,
-  busy: false,
-  // Starts expanded and is corrected from localStorage on mount. Reading
-  // storage during the initial render would disagree with the prerendered
-  // HTML Next's static export ships.
-  sidebarCollapsed: false,
-}
-
-type Action =
-  | { type: 'status'; status: Status }
-  | { type: 'categories'; categories: CategorySummary[] }
-  | { type: 'view'; view: View }
-  | { type: 'itemsLoading' }
-  | { type: 'items'; items: ItemSummary[] }
-  | { type: 'detailLoading' }
-  | { type: 'detail'; detail: ItemDetail | null }
-  | { type: 'editingAsset'; assetId: string | null }
-  | { type: 'notesLoading' }
-  | { type: 'notes'; notes: NoteSummary[] }
-  | { type: 'noteFilter'; kind: NoteKind | null }
-  | { type: 'noteQuery'; query: string }
-  | { type: 'noteLoading' }
-  | { type: 'note'; note: Note | null }
-  | { type: 'checklistRange'; range: StatsRange }
-  | { type: 'checklistsLoading' }
-  | {
-      type: 'checklists'
-      stats: ChecklistStats
-      daily: ChecklistSummary[]
-      module: ChecklistSummary[]
-    }
-  | { type: 'checklistLoading' }
-  | { type: 'checklist'; checklist: ChecklistDetail | null }
-  | { type: 'vaultInfo'; info: VaultInfo }
-  | { type: 'update'; update: UpdateState }
-  | { type: 'error'; message: string | null }
-  | { type: 'busy'; busy: boolean }
-  | { type: 'sidebar'; collapsed: boolean }
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'status':
-      return { ...state, status: action.status }
-    case 'categories':
-      return { ...state, categories: action.categories }
-    case 'view':
-      // Changing view always leaves the detail pane and the note editor;
-      // otherwise clicking a category while reading a document leaves the two
-      // panes disagreeing.
-      return {
-        ...state,
-        view: action.view,
-        detail: null,
-        note: null,
-        checklist: null,
-        editingAssetId: null,
-      }
-    case 'itemsLoading':
-      return { ...state, itemsLoading: true }
-    case 'items':
-      return { ...state, items: action.items, itemsLoading: false }
-    case 'detailLoading':
-      return { ...state, detailLoading: true }
-    case 'detail':
-      // Opening one full-pane view closes the other. No current path can set
-      // both — each is only reachable from a screen where the other is already
-      // null — but the pane renders whichever it finds first, so making them
-      // exclusive here is cheaper than relying on that staying true.
-      return { ...state, detail: action.detail, detailLoading: false, note: null, checklist: null }
-    case 'editingAsset':
-      return { ...state, editingAssetId: action.assetId }
-    case 'notesLoading':
-      return { ...state, notesLoading: true }
-    case 'notes':
-      return { ...state, notes: action.notes, notesLoading: false }
-    case 'noteFilter':
-      return { ...state, noteFilter: action.kind }
-    case 'noteQuery':
-      return { ...state, noteQuery: action.query }
-    case 'noteLoading':
-      return { ...state, noteLoading: true }
-    case 'note':
-      return { ...state, note: action.note, noteLoading: false, detail: null, checklist: null }
-    case 'checklistRange':
-      return { ...state, checklistRange: action.range }
-    case 'checklistsLoading':
-      return { ...state, checklistsLoading: true }
-    case 'checklists':
-      return {
-        ...state,
-        checklistStats: action.stats,
-        dailyChecklists: action.daily,
-        moduleChecklists: action.module,
-        checklistsLoading: false,
-      }
-    case 'checklistLoading':
-      return { ...state, checklistLoading: true }
-    case 'checklist':
-      return { ...state, checklist: action.checklist, checklistLoading: false }
-    case 'vaultInfo':
-      return { ...state, vaultInfo: action.info }
-    case 'update':
-      return { ...state, update: action.update }
-    case 'error':
-      return { ...state, error: action.message }
-    case 'busy':
-      return { ...state, busy: action.busy }
-    case 'sidebar':
-      return { ...state, sidebarCollapsed: action.collapsed }
-    default:
-      return state
+function initialState(): State {
+  // Placeholder day: the static export renders this at build time, and the real
+  // clock is read on mount. Nothing shows it, because `status` is `booting`.
+  return {
+    status: 'booting',
+    view: 'checklists',
+    today: '2026-01-01',
+    now: '00:00',
+    error: null,
+    deadlines: [],
+    checklistTab: 'day',
+    day: '2026-01-01',
+    week: [],
+    plan: null,
+    leftover: null,
+    modules: [],
+    module: null,
+    notes: [],
+    noteKind: null,
+    noteQuery: '',
+    note: null,
+    statsPeriod: { by: 'day', period: '2026-01' },
+    stats: null,
+    vaultInfo: null,
+    update: null,
   }
 }
 
-// ---------------------------------------------------------------------------
-// Store
-// ---------------------------------------------------------------------------
+export interface Actions {
+  show(view: View): void
+  dismissError(): void
 
-export interface VaultStore extends State {
-  showRecent(): void
-  showCategory(categoryId: string): void
-  showNotes(): void
-  showChecklists(): void
-  showSettings(): void
-  search(query: string): void
+  createDeadline(input: CreateDeadlineInput): Promise<boolean>
+  updateDeadline(input: UpdateDeadlineInput): Promise<boolean>
+  deleteDeadline(id: string, following: boolean): Promise<boolean>
 
-  openItem(id: string): Promise<void>
-  closeItem(): void
+  showDay(day: string): void
+  showModules(): void
+  /** Adds to the day on screen, creating its plan with the first task. */
+  addDayTasks(tasks: NewChecklistTask[]): Promise<boolean>
+  carryOver(): Promise<boolean>
 
-  createCategory(input: CreateCategoryInput): Promise<boolean>
-  deleteCategory(id: string): Promise<boolean>
+  openModule(id: string): Promise<boolean>
+  closeModule(): void
+  createModule(title: string, dueAt: string | null): Promise<boolean>
+  updateModule(input: UpdateChecklistInput): Promise<boolean>
+  deleteModule(id: string): Promise<boolean>
 
-  createItem(input: CreateItemInput): Promise<boolean>
-  updateItem(input: UpdateItemInput): Promise<boolean>
-  deleteItem(id: string): Promise<boolean>
-
-  addAssets(itemId: string): Promise<boolean>
-  removeAsset(assetId: string): Promise<boolean>
-  composeAsset(input: ComposeAssetInput): Promise<boolean>
-  saveAssetText(assetId: string, content: string): Promise<boolean>
-  editAsset(assetId: string | null): void
+  addTask(input: AddChecklistTaskInput): Promise<boolean>
+  updateTask(input: UpdateChecklistTaskInput): Promise<boolean>
+  deleteTask(id: string): Promise<boolean>
+  /** `regroup` changes the task's priority first, for a drop into another group. */
+  moveTask(
+    move: MoveChecklistTaskInput,
+    regroup?: Pick<UpdateChecklistTaskInput, 'priority' | 'quadrant'>,
+  ): Promise<boolean>
 
   filterNotes(kind: NoteKind | null): void
   searchNotes(query: string): void
-  openNote(id: string): Promise<void>
-  closeNote(): void
-  createNote(input: CreateNoteInput): Promise<boolean>
-  updateNote(input: UpdateNoteInput): Promise<boolean>
+  openNote(id: string): Promise<boolean>
+  createNote(): Promise<boolean>
+  saveNote(input: UpdateNoteInput): Promise<boolean>
   deleteNote(id: string): Promise<boolean>
 
-  setChecklistRange(range: StatsRange): void
-  openChecklist(id: string): Promise<void>
-  closeChecklist(): void
-  createChecklist(input: CreateChecklistInput): Promise<boolean>
-  updateChecklist(input: UpdateChecklistInput): Promise<boolean>
-  deleteChecklist(id: string): Promise<boolean>
-  addChecklistTask(input: AddChecklistTaskInput): Promise<boolean>
-  updateChecklistTask(input: UpdateChecklistTaskInput): Promise<boolean>
-  deleteChecklistTask(id: string): Promise<boolean>
-  moveChecklistTask(input: MoveChecklistTaskInput): Promise<boolean>
+  showStats(period: StatsPeriod): void
 
+  openVaultFolder(): Promise<boolean>
   checkForUpdate(): Promise<boolean>
   downloadUpdate(): Promise<boolean>
   installUpdate(): Promise<boolean>
-
-  toggleSidebar(): void
-  openVaultFolder(): Promise<void>
-  dismissError(): void
 }
 
-const StoreContext = createContext<VaultStore | null>(null)
+export type Store = State & Actions
 
-export function VaultProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState)
+const StoreContext = createContext<Store | null>(null)
 
-  /**
-   * Guards against a slow response for a view the user has already left. Each
-   * list load stamps a token; a response whose token is stale is dropped.
-   */
-  const loadToken = useRef(0)
-
-  /** Runs an action, turning a BridgeError into the banner. */
-  const guard = useCallback(async (work: () => Promise<void>): Promise<boolean> => {
-    dispatch({ type: 'busy', busy: true })
-    try {
-      await work()
-      dispatch({ type: 'error', message: null })
-      return true
-    } catch (error) {
-      dispatch({ type: 'error', message: messageFor(codeOf(error)) })
-      return false
-    } finally {
-      dispatch({ type: 'busy', busy: false })
-    }
-  }, [])
-
-  const refreshCategories = useCallback(async () => {
-    dispatch({ type: 'categories', categories: unwrap(await bridge().category.list()) })
-  }, [])
-
-  /** The same guard for the notes list, which loads independently of items. */
-  const noteToken = useRef(0)
-
-  const loadItems = useCallback(async (view: View) => {
-    if (view.kind === 'settings' || view.kind === 'notes') return
-
-    const token = ++loadToken.current
-    dispatch({ type: 'itemsLoading' })
-
-    const api = bridge().item
-    const result =
-      view.kind === 'category'
-        ? await api.listByCategory(view.categoryId)
-        : view.kind === 'search'
-          ? await api.search({ query: view.query })
-          : await api.recent()
-
-    if (token !== loadToken.current) return // superseded
-    dispatch({ type: 'items', items: unwrap(result) })
-  }, [])
-
-  const loadNotes = useCallback(async (kind: NoteKind | null, query: string) => {
-    const token = ++noteToken.current
-    dispatch({ type: 'notesLoading' })
-
-    const result = await bridge().note.list({
-      kind: kind ?? undefined,
-      query: query.trim().length > 0 ? query : undefined,
-    })
-
-    if (token !== noteToken.current) return // superseded
-    dispatch({ type: 'notes', notes: unwrap(result) })
-  }, [])
-
-  /** Same stale-response guard again, for the dashboard's three calls. */
-  const checklistToken = useRef(0)
-
-  /**
-   * The dashboard in one load: the tallies, the daily plans of the window, and
-   * every module plan.
-   *
-   * Three calls rather than one channel returning all three, because each is
-   * independently useful — and because a task mutation only needs to refresh
-   * this, never the item or note lists.
-   */
-  const loadChecklists = useCallback(async (range: StatsRange) => {
-    const token = ++checklistToken.current
-    dispatch({ type: 'checklistsLoading' })
-
-    const { from, to } = rangeFor(range)
-    const api = bridge().checklist
-
-    const [stats, daily, module] = await Promise.all([
-      api.stats({ from, to }),
-      api.list({ kind: 'daily', from, to }),
-      api.list({ kind: 'module' }),
-    ])
-
-    if (token !== checklistToken.current) return // superseded
-    dispatch({
-      type: 'checklists',
-      stats: unwrap(stats),
-      daily: unwrap(daily),
-      module: unwrap(module),
-    })
-  }, [])
-
-  // Boot: detect the bridge, then load the first screen.
-  useEffect(() => {
-    if (!getBridge()) {
-      dispatch({ type: 'status', status: 'no-bridge' })
-      return
-    }
-    void guard(async () => {
-      await refreshCategories()
-      await loadItems({ kind: 'recent' })
-      dispatch({ type: 'status', status: 'ready' })
-    })
-  }, [guard, loadItems, refreshCategories])
-
-  /**
-   * Update state is pushed, not polled.
-   *
-   * The initial `get()` is what fills the state for a renderer that mounted
-   * after the main process had already checked — a reload, or a slow first
-   * paint. Everything after that arrives on the event.
-   */
-  useEffect(() => {
-    const api = getBridge()?.update
-    if (!api) return
-
-    const unsubscribe = api.onStateChange((update) => dispatch({ type: 'update', update }))
-
-    void api.get().then((result) => {
-      if (result.ok) dispatch({ type: 'update', update: result.data })
-    })
-
-    return unsubscribe
-  }, [])
-
-  // Restore the sidebar's collapsed state after the first paint, for the
-  // reason given on `initialState.sidebarCollapsed`.
-  useEffect(() => {
-    if (window.localStorage.getItem(SIDEBAR_KEY) === '1') {
-      dispatch({ type: 'sidebar', collapsed: true })
-    }
-  }, [])
-
-  const goTo = useCallback(
-    (view: View) => {
-      dispatch({ type: 'view', view })
-      void guard(() => loadItems(view))
-    },
-    [guard, loadItems],
+/** Tasks of `source` that `target` does not already list. */
+export function pendingFrom(source: ChecklistDetail, target: ChecklistDetail | null) {
+  const present = new Set((target?.tasks ?? []).map((task) => task.title.toLowerCase()))
+  return source.tasks.filter(
+    (task) => task.status !== 'done' && !present.has(task.title.toLowerCase()),
   )
+}
 
-  const store = useMemo<VaultStore>(() => {
-    /** Reloads the current list plus the sidebar counts. */
-    const refreshAll = async (view: View) => {
-      await refreshCategories()
-      await loadItems(view)
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [state, patch] = useReducer(
+    (current: State, change: Partial<State>): State => ({ ...current, ...change }),
+    undefined,
+    initialState,
+  )
+  const latest = useRef(state)
+  latest.current = state
+
+  const actions = useMemo<Actions>(() => {
+    const get = () => latest.current
+
+    async function guard(work: () => Promise<void>): Promise<boolean> {
+      try {
+        await work()
+        if (get().error !== null) patch({ error: null })
+        return true
+      } catch (error) {
+        patch({ error: messageFor(codeOf(error)) })
+        return false
+      }
+    }
+
+    /**
+     * Stamps each load of one kind; a response overtaken by a newer request is
+     * dropped, so clicking quickly through days cannot end on the wrong one.
+     */
+    const tokens: Record<string, number> = {}
+    function claim(kind: string): () => boolean {
+      const token = (tokens[kind] = (tokens[kind] ?? 0) + 1)
+      return () => tokens[kind] === token
+    }
+
+    // ------------------------------------------------------------- loading
+
+    const loadDeadlines = async () =>
+      patch({ deadlines: unwrap(await bridge().deadline.list()) })
+
+    async function loadWeek(day: string) {
+      const week = weekOf(day)
+      const current = claim('week')
+      const found = unwrap(
+        await bridge().checklist.list({ kind: 'daily', from: week[0]!, to: week[6]! }),
+      )
+      if (current()) patch({ week: found })
+    }
+
+    async function loadLeftover(today: string): Promise<ChecklistDetail | null> {
+      const [last] = unwrap(
+        await bridge().checklist.list({
+          kind: 'daily',
+          from: addDays(today, -60),
+          to: addDays(today, -1),
+          limit: 1,
+        }),
+      )
+      if (!last || last.progress.done === last.progress.total) return null
+      return unwrap(await bridge().checklist.get(last.id))
+    }
+
+    async function loadDay(day: string) {
+      const current = claim('day')
+      const [plan, leftover] = await Promise.all([
+        bridge().checklist.getByDay(day),
+        day === get().today ? loadLeftover(day) : null,
+        loadWeek(day),
+      ])
+      if (current()) patch({ day, plan: unwrap(plan), leftover })
+    }
+
+    const loadModules = async () =>
+      patch({ modules: unwrap(await bridge().checklist.list({ kind: 'module', limit: 500 })) })
+
+    async function loadNotes() {
+      const { noteKind, noteQuery } = get()
+      const current = claim('notes')
+      const notes = unwrap(
+        await bridge().note.list({
+          limit: 500,
+          ...(noteKind ? { kind: noteKind } : {}),
+          ...(noteQuery.trim() ? { query: noteQuery } : {}),
+        }),
+      )
+      if (current()) patch({ notes })
+    }
+
+    async function loadStats(statsPeriod: StatsPeriod) {
+      const { by, period } = statsPeriod
+      const days = by === 'day' ? daysOfMonth(period) : null
+      const current = claim('stats')
+      const [stats] = await Promise.all([
+        bridge().checklist.stats({
+          from: days ? days[0]! : `${period}-01-01`,
+          to: days ? days[days.length - 1]! : `${period}-12-31`,
+        }),
+        loadModules(),
+      ])
+      if (current()) patch({ statsPeriod, stats: unwrap(stats) })
+    }
+
+    /** Puts a changed plan where it is shown and refreshes the tallies around it. */
+    async function applyPlan(changed: ChecklistDetail) {
+      if (changed.kind === 'module') {
+        if (get().module?.id === changed.id) patch({ module: changed })
+        await loadModules()
+      } else {
+        if (get().day === changed.day) patch({ plan: changed })
+        await loadWeek(get().day)
+      }
+    }
+
+    /**
+     * Note writes run one at a time. Each also renames a file on disk, and two
+     * overlapping autosaves could leave the older text in the newer file.
+     */
+    let noteWrites: Promise<unknown> = Promise.resolve()
+    function queued<T>(work: () => Promise<T>): Promise<T> {
+      const run = noteWrites.then(work, work)
+      noteWrites = run.catch(() => undefined)
+      return run
     }
 
     return {
-      ...state,
-
-      showRecent: () => goTo({ kind: 'recent' }),
-      showCategory: (categoryId) => goTo({ kind: 'category', categoryId }),
-      showNotes: () => {
-        dispatch({ type: 'view', view: { kind: 'notes' } })
-        void guard(() => loadNotes(state.noteFilter, state.noteQuery))
-      },
-      showChecklists: () => {
-        dispatch({ type: 'view', view: { kind: 'checklists' } })
-        void guard(() => loadChecklists(state.checklistRange))
-      },
-      showSettings: () => {
-        dispatch({ type: 'view', view: { kind: 'settings' } })
+      show: (view) => {
+        patch({ view, error: null })
         void guard(async () => {
-          dispatch({ type: 'vaultInfo', info: unwrap(await bridge().vault.info()) })
+          if (view === 'deadlines') await loadDeadlines()
+          if (view === 'checklists') {
+            await Promise.all([loadDay(get().day), loadModules(), loadDeadlines()])
+          }
+          if (view === 'notes') await loadNotes()
+          if (view === 'stats') await loadStats(get().statsPeriod)
+          if (view === 'settings') patch({ vaultInfo: unwrap(await bridge().vault.info()) })
         })
       },
-      search: (query) => {
-        const trimmed = query.trim()
-        goTo(trimmed.length === 0 ? { kind: 'recent' } : { kind: 'search', query: trimmed })
-      },
+      dismissError: () => patch({ error: null }),
 
-      openItem: async (id) => {
-        dispatch({ type: 'detailLoading' })
-        await guard(async () => {
-          dispatch({ type: 'detail', detail: unwrap(await bridge().item.get(id)) })
-        })
-      },
-      closeItem: () => dispatch({ type: 'detail', detail: null }),
+      // --------------------------------------------------------- deadlines
 
-      createCategory: (input) =>
+      createDeadline: (input) =>
         guard(async () => {
-          const created = unwrap(await bridge().category.create(input))
-          await refreshCategories()
-          goTo({ kind: 'category', categoryId: created.id })
+          unwrap(await bridge().deadline.create(input))
+          await loadDeadlines()
+        }),
+      updateDeadline: (input) =>
+        guard(async () => {
+          unwrap(await bridge().deadline.update(input))
+          await loadDeadlines()
+        }),
+      deleteDeadline: (id, following) =>
+        guard(async () => {
+          unwrap(await bridge().deadline.remove({ id, following }))
+          await loadDeadlines()
         }),
 
-      deleteCategory: (id) =>
-        guard(async () => {
-          unwrap(await bridge().category.remove(id))
-          await refreshCategories()
-          goTo({ kind: 'recent' })
-        }),
+      // ------------------------------------------------------ daily checklist
 
-      createItem: (input) =>
-        guard(async () => {
-          const created = unwrap(await bridge().item.create(input))
-          await refreshAll({ kind: 'category', categoryId: input.categoryId })
-          dispatch({ type: 'view', view: { kind: 'category', categoryId: input.categoryId } })
-          dispatch({ type: 'detail', detail: created })
+      showDay: (day) => {
+        patch({ view: 'checklists', checklistTab: 'day' })
+        void guard(() => loadDay(day))
+      },
+      showModules: () => {
+        patch({ checklistTab: 'module', module: null })
+        void guard(loadModules)
+      },
 
-          // A document that was typed rather than uploaded is not finished at
-          // the moment it is created — it is empty. Land the user in the
-          // editor rather than on a blank viewer they have to work out how to
-          // leave. Uploads skip this: their content already exists.
-          const wanted = input.composed?.[0]
-          if (wanted) {
-            // Match on the *derived* filename. The service normalises the name
-            // it was given — 'Tên' becomes 'Tên.md' — so comparing against the
-            // raw input never matches, and the editor silently fails to open.
-            // Both sides call the same `documentFilename`, so this is exact.
-            const filename = documentFilename(wanted.filename, wanted.format)
-            const first = created.assets.find((asset) => asset.filename === filename)
-            if (first) dispatch({ type: 'editingAsset', assetId: first.id })
+      addDayTasks: (tasks) =>
+        guard(async () => {
+          const { day } = get()
+          const api = bridge().checklist
+          // Asked again rather than read from state: two quick Enters on an
+          // empty day must not both try to create it.
+          let plan = unwrap(await api.getByDay(day))
+          for (const task of tasks) {
+            plan = unwrap(
+              plan
+                ? await api.addTask({ checklistId: plan.id, ...task })
+                : await api.create({ kind: 'daily', day, tasks: [task] }),
+            )
           }
+          if (plan) await applyPlan(plan)
         }),
 
-      updateItem: (input) =>
+      carryOver: () =>
         guard(async () => {
-          const updated = unwrap(await bridge().item.update(input))
-          dispatch({ type: 'detail', detail: updated })
-          await refreshAll(state.view)
+          const { leftover, today } = get()
+          if (!leftover) return
+          await applyPlan(
+            unwrap(await bridge().checklist.carryOver({ fromId: leftover.id, toDay: today })),
+          )
         }),
 
-      deleteItem: (id) =>
+      // ------------------------------------------------------------- modules
+
+      openModule: (id) =>
+        guard(async () => patch({ module: unwrap(await bridge().checklist.get(id)) })),
+      closeModule: () => patch({ module: null }),
+      createModule: (title, dueAt) =>
         guard(async () => {
-          unwrap(await bridge().item.remove(id))
-          dispatch({ type: 'detail', detail: null })
-          await refreshAll(state.view)
+          const created = unwrap(
+            await bridge().checklist.create({ kind: 'module', title, dueAt, tasks: [] }),
+          )
+          patch({ module: created })
+          await loadModules()
         }),
-
-      addAssets: (itemId) =>
-        guard(async () => {
-          const picked = unwrap(await bridge().asset.pick())
-          if (picked.length === 0) return
-
-          unwrap(await bridge().asset.add({ itemId, filePaths: picked.map((f) => f.path) }))
-          dispatch({ type: 'detail', detail: unwrap(await bridge().item.get(itemId)) })
-          await loadItems(state.view)
-        }),
-
-      removeAsset: (assetId) =>
-        guard(async () => {
-          const itemId = state.detail?.id
-          unwrap(await bridge().asset.remove(assetId))
-          // Deleting the file the editor is open on has to close the editor,
-          // not leave it editing something that no longer exists.
-          if (state.editingAssetId === assetId) {
-            dispatch({ type: 'editingAsset', assetId: null })
-          }
-          if (itemId) {
-            dispatch({ type: 'detail', detail: unwrap(await bridge().item.get(itemId)) })
-          }
-          await loadItems(state.view)
-        }),
-
-      composeAsset: (input) =>
-        guard(async () => {
-          const created = unwrap(await bridge().asset.compose(input))
-          dispatch({ type: 'detail', detail: unwrap(await bridge().item.get(input.itemId)) })
-          dispatch({ type: 'editingAsset', assetId: created.id })
-          await loadItems(state.view)
-        }),
-
-      saveAssetText: (assetId, content) =>
-        guard(async () => {
-          unwrap(await bridge().asset.updateText({ id: assetId, content }))
-
-          // Refetch the item: the save bumped its `updatedAt` and changed the
-          // asset's size, both of which are on screen. The list is refreshed
-          // too because editing a document reorders "newest updated first".
-          const itemId = state.detail?.id
-          if (itemId) {
-            dispatch({ type: 'detail', detail: unwrap(await bridge().item.get(itemId)) })
-          }
-          await loadItems(state.view)
-        }),
-
-      editAsset: (assetId) => dispatch({ type: 'editingAsset', assetId }),
-
-      // ------------------------------------------------------------- notes
-
-      filterNotes: (kind) => {
-        dispatch({ type: 'noteFilter', kind })
-        void guard(() => loadNotes(kind, state.noteQuery))
-      },
-
-      searchNotes: (query) => {
-        dispatch({ type: 'noteQuery', query })
-        void guard(() => loadNotes(state.noteFilter, query))
-      },
-
-      openNote: async (id) => {
-        dispatch({ type: 'noteLoading' })
-        await guard(async () => {
-          dispatch({ type: 'note', note: unwrap(await bridge().note.get(id)) })
-        })
-      },
-
-      closeNote: () => dispatch({ type: 'note', note: null }),
-
-      createNote: (input) =>
-        guard(async () => {
-          const created = unwrap(await bridge().note.create(input))
-          // Straight into the editor: a note with a title and no body is not
-          // yet the thing the user came here to make.
-          dispatch({ type: 'view', view: { kind: 'notes' } })
-          dispatch({ type: 'note', note: created })
-          await loadNotes(state.noteFilter, state.noteQuery)
-        }),
-
-      updateNote: (input) =>
-        guard(async () => {
-          const updated = unwrap(await bridge().note.update(input))
-          // Only refresh the open editor when it is the note being edited —
-          // ticking a checkbox in the list must not drag the user into it.
-          if (state.note?.id === updated.id) dispatch({ type: 'note', note: updated })
-          await loadNotes(state.noteFilter, state.noteQuery)
-        }),
-
-      deleteNote: (id) =>
-        guard(async () => {
-          unwrap(await bridge().note.remove(id))
-          if (state.note?.id === id) dispatch({ type: 'note', note: null })
-          await loadNotes(state.noteFilter, state.noteQuery)
-        }),
-
-      // -------------------------------------------------------- checklists
-
-      setChecklistRange: (range) => {
-        dispatch({ type: 'checklistRange', range })
-        void guard(() => loadChecklists(range))
-      },
-
-      openChecklist: async (id) => {
-        dispatch({ type: 'checklistLoading' })
-        await guard(async () => {
-          dispatch({ type: 'checklist', checklist: unwrap(await bridge().checklist.get(id)) })
-        })
-      },
-
-      closeChecklist: () => dispatch({ type: 'checklist', checklist: null }),
-
-      createChecklist: (input) =>
-        guard(async () => {
-          const created = unwrap(await bridge().checklist.create(input))
-          // Straight into the plan: the wizard confirmed a list of tasks, and
-          // the next thing anyone does with a plan is work through it.
-          dispatch({ type: 'view', view: { kind: 'checklists' } })
-          dispatch({ type: 'checklist', checklist: created })
-          await loadChecklists(state.checklistRange)
-        }),
-
-      updateChecklist: (input) =>
-        guard(async () => {
-          const updated = unwrap(await bridge().checklist.update(input))
-          dispatch({ type: 'checklist', checklist: updated })
-          await loadChecklists(state.checklistRange)
-        }),
-
-      deleteChecklist: (id) =>
+      updateModule: (input) =>
+        guard(async () => applyPlan(unwrap(await bridge().checklist.update(input)))),
+      deleteModule: (id) =>
         guard(async () => {
           unwrap(await bridge().checklist.remove(id))
-          if (state.checklist?.id === id) dispatch({ type: 'checklist', checklist: null })
-          await loadChecklists(state.checklistRange)
+          patch({ module: null })
+          await loadModules()
         }),
 
-      /*
-       * Every task mutation answers with the whole plan, so the open pane is
-       * replaced wholesale rather than patched: ticking one sub-task can move
-       * its parent, the plan's percentage and the dashboard's tally at once.
-       * The dashboard is reloaded behind it for the same reason.
-       */
-      addChecklistTask: (input) =>
+      // --------------------------------------------------------------- tasks
+
+      addTask: (input) =>
+        guard(async () => applyPlan(unwrap(await bridge().checklist.addTask(input)))),
+      updateTask: (input) =>
+        guard(async () => applyPlan(unwrap(await bridge().checklist.updateTask(input)))),
+      deleteTask: (id) =>
         guard(async () => {
-          dispatch({ type: 'checklist', checklist: unwrap(await bridge().checklist.addTask(input)) })
-          await loadChecklists(state.checklistRange)
+          const changed = unwrap(await bridge().checklist.removeTask(id))
+          // `null`: that was the day's last task, so the day has no plan now.
+          if (changed) await applyPlan(changed)
+          else await loadDay(get().day)
         }),
-
-      updateChecklistTask: (input) =>
+      moveTask: (move, regroup) =>
         guard(async () => {
-          dispatch({
-            type: 'checklist',
-            checklist: unwrap(await bridge().checklist.updateTask(input)),
-          })
-          await loadChecklists(state.checklistRange)
+          const api = bridge().checklist
+          if (regroup) unwrap(await api.updateTask({ id: move.id, ...regroup }))
+          await applyPlan(unwrap(await api.moveTask(move)))
         }),
 
-      deleteChecklistTask: (id) =>
+      // --------------------------------------------------------------- notes
+
+      filterNotes: (noteKind) => {
+        patch({ noteKind })
+        latest.current = { ...get(), noteKind }
+        void guard(loadNotes)
+      },
+      searchNotes: (noteQuery) => {
+        patch({ noteQuery })
+        latest.current = { ...get(), noteQuery }
+        void guard(loadNotes)
+      },
+      openNote: (id) =>
         guard(async () => {
-          dispatch({
-            type: 'checklist',
-            checklist: unwrap(await bridge().checklist.removeTask(id)),
-          })
-          await loadChecklists(state.checklistRange)
+          // After pending saves, so reopening a note never shows older text.
+          const note = await queued(async () => unwrap(await bridge().note.get(id)))
+          patch({ note })
         }),
-
-      moveChecklistTask: (input) =>
+      createNote: () =>
         guard(async () => {
-          dispatch({
-            type: 'checklist',
-            checklist: unwrap(await bridge().checklist.moveTask(input)),
-          })
-          await loadChecklists(state.checklistRange)
+          const kind = get().noteKind ?? 'trick'
+          const note = await queued(async () =>
+            unwrap(await bridge().note.create({ title: 'Ghi chú mới', kind })),
+          )
+          patch({ note, noteQuery: '' })
+          latest.current = { ...get(), note, noteQuery: '' }
+          await loadNotes()
+        }),
+      saveNote: (input) =>
+        guard(async () => {
+          const saved = await queued(async () => unwrap(await bridge().note.update(input)))
+          if (get().note?.id === saved.id) patch({ note: saved })
+          await loadNotes()
+        }),
+      deleteNote: (id) =>
+        guard(async () => {
+          await queued(async () => unwrap(await bridge().note.remove(id)))
+          if (get().note?.id === id) patch({ note: null })
+          await loadNotes()
         }),
 
-      // ----------------------------------------------------------- updates
+      // --------------------------------------------------------------- stats
 
-      /*
-       * Each of these answers with the new state as well as pushing it, so the
-       * button that was clicked changes immediately rather than after the
-       * round trip through the event.
-       */
+      showStats: (period) => {
+        void guard(() => loadStats(period))
+      },
+
+      // ------------------------------------------------------------ settings
+
+      openVaultFolder: () =>
+        guard(async () => {
+          unwrap(await bridge().vault.openFolder())
+        }),
       checkForUpdate: () =>
-        guard(async () => {
-          dispatch({ type: 'update', update: unwrap(await bridge().update.check()) })
-        }),
-
+        guard(async () => patch({ update: unwrap(await bridge().update.check()) })),
       downloadUpdate: () =>
-        guard(async () => {
-          dispatch({ type: 'update', update: unwrap(await bridge().update.download()) })
-        }),
-
+        guard(async () => patch({ update: unwrap(await bridge().update.download()) })),
       installUpdate: () =>
         guard(async () => {
-          // The application quits inside this call, so nothing below it runs.
           unwrap(await bridge().update.install())
         }),
-
-      // ------------------------------------------------------------- chrome
-
-      toggleSidebar: () => {
-        const collapsed = !state.sidebarCollapsed
-        window.localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0')
-        dispatch({ type: 'sidebar', collapsed })
-      },
-
-      openVaultFolder: async () => {
-        await guard(async () => {
-          unwrap(await bridge().vault.openFolder())
-        })
-      },
-
-      dismissError: () => dispatch({ type: 'error', message: null }),
     }
-  }, [state, goTo, guard, loadItems, loadNotes, loadChecklists, refreshCategories])
+  }, [])
 
+  useEffect(() => {
+    if (!getBridge()) {
+      patch({ status: 'no-bridge' })
+      return
+    }
+
+    const clock = () => {
+      const date = new Date()
+      return { today: dayOf(date), now: timeOf(date) }
+    }
+
+    const start = clock()
+    const first = {
+      ...start,
+      day: start.today,
+      statsPeriod: { by: 'day' as const, period: monthOf(start.today) },
+      status: 'ready' as const,
+    }
+    patch(first)
+    latest.current = { ...latest.current, ...first }
+    actions.show('checklists')
+
+    const timer = setInterval(() => {
+      const before = latest.current
+      const time = clock()
+      if (time.now === before.now && time.today === before.today) return
+      patch(time)
+      latest.current = { ...before, ...time }
+      // The app was left open past midnight: whoever was looking at today
+      // should still be looking at today.
+      if (time.today !== before.today && before.day === before.today) {
+        if (before.view === 'checklists' && before.checklistTab === 'day') actions.showDay(time.today)
+        else patch({ day: time.today })
+      }
+    }, 20_000)
+
+    // Pushed, not polled; the first `get` covers a check that already finished.
+    const updates = bridge().update
+    const unsubscribe = updates.onStateChange((update) => patch({ update }))
+    void updates.get().then((result) => {
+      if (result.ok) patch({ update: result.data })
+    })
+
+    return () => {
+      clearInterval(timer)
+      unsubscribe()
+    }
+  }, [actions])
+
+  const store = useMemo<Store>(() => ({ ...state, ...actions }), [state, actions])
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
 }
 
-export function useVault(): VaultStore {
+export function useStore(): Store {
   const store = useContext(StoreContext)
-  if (!store) throw new Error('useVault must be used inside <VaultProvider>')
+  if (!store) throw new Error('useStore must be used inside <StoreProvider>')
   return store
 }

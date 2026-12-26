@@ -21,101 +21,6 @@
 export type IsoDateTime = string
 
 // ---------------------------------------------------------------------------
-// Category
-// ---------------------------------------------------------------------------
-
-export interface Category {
-  id: string
-  name: string
-  /** URL/filesystem-safe unique key derived from `name`. */
-  slug: string
-  /** Reserved for sub-categories. Always null in v0.1 — see docs/11-roadmap.md. */
-  parentId: string | null
-  /** Hex colour used for the accent dot, e.g. `#38bdf8`. */
-  color: string
-  /** Lucide icon name, e.g. `Code2`. Renderer falls back to `Folder`. */
-  icon: string
-  sortOrder: number
-  createdAt: IsoDateTime
-  updatedAt: IsoDateTime
-}
-
-export interface CategorySummary extends Category {
-  /** Number of items directly in this category. */
-  itemCount: number
-}
-
-// ---------------------------------------------------------------------------
-// Item — one thing you learned; owns one or more files
-// ---------------------------------------------------------------------------
-
-export interface Item {
-  id: string
-  categoryId: string
-  title: string
-  summary: string | null
-  createdAt: IsoDateTime
-  updatedAt: IsoDateTime
-}
-
-export interface ItemSummary extends Item {
-  categoryName: string
-  categoryColor: string
-  assetCount: number
-  tags: string[]
-  /** Extension of the first attachment, for the list icon. Empty when none. */
-  primaryExt: string
-}
-
-export interface ItemDetail extends Item {
-  category: Category
-  assets: Asset[]
-  tags: string[]
-}
-
-// ---------------------------------------------------------------------------
-// Asset — one uploaded file belonging to an item
-// ---------------------------------------------------------------------------
-
-/**
- * How the viewer should render an asset. Derived from the extension by
- * `classifyAsset`, never stored — adding a new viewer must not require a
- * migration.
- */
-export type AssetKind = 'markdown' | 'pdf' | 'word' | 'text' | 'image' | 'other'
-
-export interface Asset {
-  id: string
-  itemId: string
-  /** Original filename as chosen by the user, including extension. */
-  filename: string
-  /** Lowercase, without the dot, e.g. `pdf`. Empty string when absent. */
-  ext: string
-  mime: string
-  sizeBytes: number
-  /** POSIX-style path relative to the vault root. Never absolute. */
-  relPath: string
-  /** SHA-256 of the file contents, used for duplicate detection. */
-  checksum: string
-  sortOrder: number
-  createdAt: IsoDateTime
-}
-
-/** An asset plus everything the viewer needs to display it. */
-export interface RenderedAsset {
-  asset: Asset
-  kind: AssetKind
-  /** Sanitised-upstream HTML for `markdown` and `word`. */
-  html?: string
-  /** Raw text for `text`. */
-  text?: string
-  /** `app://asset/<relPath>` URL for `pdf` and `image`. */
-  url?: string
-  /** Non-fatal conversion notes, e.g. unsupported Word styles. */
-  warnings: string[]
-}
-
-// ---------------------------------------------------------------------------
 // Note — something you write here, rather than a file you brought with you
 // ---------------------------------------------------------------------------
 
@@ -135,19 +40,11 @@ export type TextFormat = 'markdown' | 'text'
 export type NoteFormat = TextFormat
 
 /**
- * What kind of note this is. Purely organisational — it drives the icon, the
- * colour and the filter chips, never a rule. The one exception is `deadline`,
- * which requires `dueAt`; see `NoteService.create`.
+ * What a note is for. Purely organisational: it drives the label and the
+ * filter, never a rule. Dates do not live here — a thing with a date is a
+ * `Deadline`.
  */
-export type NoteKind =
-  | 'study'
-  | 'daily'
-  | 'deadline'
-  | 'task'
-  | 'idea'
-  | 'meeting'
-  | 'snippet'
-  | 'other'
+export type NoteKind = 'trick' | 'method' | 'workflow' | 'other'
 
 export interface Note {
   id: string
@@ -156,10 +53,8 @@ export interface Note {
   format: NoteFormat
   /** Markdown source or plain text, exactly as typed. */
   content: string
-  /** When this note is due. Notes with one sort to the top. Null when undated. */
-  dueAt: IsoDateTime | null
-  /** When it was ticked off. Null while open; done notes sort to the bottom. */
-  doneAt: IsoDateTime | null
+  /** Pinned notes sort above everything else. */
+  pinned: boolean
   /**
    * POSIX-style path of the note's mirror file, relative to the vault root.
    * Empty when the mirror has not been written yet — the file is best-effort,
@@ -170,12 +65,41 @@ export interface Note {
   updatedAt: IsoDateTime
 }
 
-/** A note without its body, plus the first lines of it for the card. */
+/** A note without its body, plus the first lines of it for the list. */
 export interface NoteSummary extends Omit<Note, 'content'> {
-  /** Leading characters of `content`, for the card preview. */
+  /** Leading characters of `content`, for the list preview. */
   excerpt: string
-  /** Length of the full body in characters, so the card can say how long it is. */
-  contentLength: number
+}
+
+// ---------------------------------------------------------------------------
+// Deadline — something that happens, or is due, at a known time
+// ---------------------------------------------------------------------------
+
+/**
+ * `exam`, `class` and `meeting` are *events*: once their time passes they are
+ * over, whether or not anyone ticked them. `submit` and `other` are *due*:
+ * past their time and not ticked means late. See `deadlineState`.
+ */
+export type DeadlineKind = 'exam' | 'class' | 'meeting' | 'submit' | 'other'
+
+export interface Deadline {
+  id: string
+  title: string
+  kind: DeadlineKind
+  /** `YYYY-MM-DD` on the user's own calendar, like `Checklist.day`. */
+  day: string
+  /** `HH:MM`, or null when only the day is known. */
+  time: string | null
+  /** `HH:MM`, later than `time`. Null when there is no end worth recording. */
+  endTime: string | null
+  /** Room, address or meeting link. */
+  place: string | null
+  note: string | null
+  /** Shared by the occurrences created together by a weekly repeat. */
+  seriesId: string | null
+  doneAt: IsoDateTime | null
+  createdAt: IsoDateTime
+  updatedAt: IsoDateTime
 }
 
 // ---------------------------------------------------------------------------
@@ -377,122 +301,63 @@ export interface UpdateState {
 // Request payloads
 // ---------------------------------------------------------------------------
 
-export interface CreateCategoryInput {
-  name: string
-  color?: string
-  icon?: string
-}
-
-export interface UpdateCategoryInput {
-  id: string
-  name?: string
-  color?: string
-  icon?: string
-}
-
-/**
- * A document the user typed rather than uploaded.
- *
- * It becomes an ordinary `assets` row: once written there is nothing to
- * distinguish it from an uploaded `.md`, which is why it can be searched,
- * viewed, opened externally and edited by exactly the same code.
- */
-export interface ComposedDocument {
-  /** Display name. The extension is derived from `format`, not from this. */
-  filename: string
-  format: TextFormat
-  content: string
-}
-
-export interface CreateItemInput {
-  categoryId: string
-  title: string
-  summary?: string
-  tags?: string[]
-  /**
-   * Absolute paths on the local filesystem, obtained from `asset.pick`.
-   * The main process copies them into the vault; file bytes never travel
-   * over IPC. See docs/05-ipc-contract.md#why-paths-not-buffers.
-   */
-  filePaths?: string[]
-  /**
-   * Documents written in the editor. Text *does* travel over IPC — unlike an
-   * uploaded file it has no path, and it is bounded at 5 MB.
-   */
-  composed?: ComposedDocument[]
-}
-
-export interface ComposeAssetInput {
-  itemId: string
-  filename: string
-  format: TextFormat
-  content: string
-}
-
-/** Rewrites the body of a `markdown` or `text` asset, in place. */
-export interface UpdateAssetTextInput {
-  id: string
-  content: string
-}
-
-export interface UpdateItemInput {
-  id: string
-  title?: string
-  summary?: string
-  categoryId?: string
-  tags?: string[]
-}
-
-export interface AddAssetsInput {
-  itemId: string
-  filePaths: string[]
-}
-
-export interface SearchInput {
-  query: string
-  categoryId?: string
-  limit?: number
-}
-
 export interface CreateNoteInput {
   title: string
   kind?: NoteKind
   format?: NoteFormat
   content?: string
-  /** ISO-8601. Required when `kind` is `deadline`. */
-  dueAt?: string | null
 }
 
-/**
- * Every field is optional and an omitted one is left alone. `dueAt: null`
- * clears the date — which is why it is `string | null | undefined` rather than
- * `string | undefined`: the three states are genuinely different.
- */
+/** Every field is optional and an omitted one is left alone. */
 export interface UpdateNoteInput {
   id: string
   title?: string
   kind?: NoteKind
-  format?: NoteFormat
   content?: string
-  dueAt?: string | null
-  /** `true` stamps `doneAt` with the current instant, `false` clears it. */
-  done?: boolean
+  pinned?: boolean
 }
 
 export interface NoteListInput {
   /** Restrict to one kind. Omitted means every kind. */
   kind?: NoteKind
-  /** Free text over title and body, same FTS treatment as item search. */
+  /** Free text over title and body, diacritic-insensitive. */
   query?: string
   limit?: number
 }
 
-/** A file the user selected but has not committed yet. */
-export interface PickedFile {
-  path: string
-  filename: string
-  ext: string
-  sizeBytes: number
+export interface CreateDeadlineInput {
+  title: string
+  kind?: DeadlineKind
+  day: string
+  time?: string | null
+  endTime?: string | null
+  place?: string | null
+  note?: string | null
+  /**
+   * `YYYY-MM-DD`. Creates one row per week from `day` up to and including this
+   * date. Real rows rather than a rule, so one cancelled class can be deleted
+   * or moved like anything else.
+   */
+  repeatUntil?: string | null
+}
+
+/** An omitted field is left alone; `null` clears a nullable one. */
+export interface UpdateDeadlineInput {
+  id: string
+  title?: string
+  kind?: DeadlineKind
+  day?: string
+  time?: string | null
+  endTime?: string | null
+  place?: string | null
+  note?: string | null
+  done?: boolean
+}
+
+export interface DeleteDeadlineInput {
+  id: string
+  /** Also removes every later occurrence of the same weekly series. */
+  following?: boolean
 }
 
 /**
@@ -518,9 +383,9 @@ export interface NewChecklistTask {
 /**
  * Creating a plan and filling it are one operation, deliberately.
  *
- * `tasks` must hold at least one entry: an empty checklist is a promise with
- * nothing in it, and the UI's wizard is built around confirming a list the
- * user has already typed. See `CHECKLIST_EMPTY`.
+ * A `daily` plan needs at least one task — it comes into being with the first
+ * thing you write down for that day. A `module` plan may start empty: it has a
+ * title, so it already says something. See `CHECKLIST_EMPTY`.
  */
 export interface CreateChecklistInput {
   kind: ChecklistKind
@@ -584,7 +449,17 @@ export interface MoveChecklistTaskInput {
   position: 'before' | 'after'
 }
 
-/** Inclusive `YYYY-MM-DD` bounds for the dashboard's daily half. */
+/**
+ * Brings the unfinished tasks of an older daily plan into `toDay`, creating
+ * that day's plan if needed. The originals stay where they are: the old day's
+ * numbers are history and must not improve because work was postponed.
+ */
+export interface CarryOverInput {
+  fromId: string
+  toDay: string
+}
+
+/** Inclusive `YYYY-MM-DD` bounds for the statistics screen's daily half. */
 export interface ChecklistStatsInput {
   from: string
   to: string
@@ -596,16 +471,10 @@ export interface ChecklistStatsInput {
 
 export interface VaultInfo {
   dataDir: string
-  databasePath: string
-  assetsDir: string
-  /** Where the Markdown/text mirror of every note is written. */
-  notesDir: string
-  /** Total bytes of all stored assets. */
-  totalAssetBytes: number
-  categoryCount: number
-  itemCount: number
-  assetCount: number
-  noteCount: number
-  checklistCount: number
   schemaVersion: number
+  /**
+   * Documents left by versions before 0.3, which could store uploaded files.
+   * This version never touches them; Settings says where they are.
+   */
+  legacyFileCount: number
 }

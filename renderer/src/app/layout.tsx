@@ -1,13 +1,16 @@
 import type { Metadata, Viewport } from 'next'
+// Bundled, because the CSP allows no remote origin and Windows does not
+// ship it. The package includes the Vietnamese subset.
+import '@fontsource-variable/inter'
 import './globals.css'
 
 export const metadata: Metadata = {
   title: 'Knowledge Hub',
-  description: 'Kho kiến thức cá nhân — lưu trữ hoàn toàn trên máy của bạn.',
+  description: 'Deadline, checklist và ghi chú — lưu hoàn toàn trên máy của bạn.',
 }
 
 export const viewport: Viewport = {
-  themeColor: '#0b1020',
+  themeColor: '#1f1f21',
 }
 
 /**
@@ -21,7 +24,7 @@ export const viewport: Viewport = {
  * That is an honest weakening, so it is worth being precise about what the
  * policy still buys. Every script in this window comes from the local bundle;
  * there is no remote content, no user-supplied HTML that reaches the DOM
- * unsanitised (see AssetViewer), and no network origin to exfiltrate to. The
+ * unsanitised (see lib/markdown.ts), and no network origin to exfiltrate to. The
  * policy still blocks remote script hosts, `<object>`/`<embed>`, form
  * submission and base-tag hijacking.
  *
@@ -40,11 +43,9 @@ const CSP = [
     : "script-src 'self' app: 'unsafe-inline' 'unsafe-eval'",
   // Next injects a style element at runtime; Tailwind output is a static file.
   "style-src 'self' app: 'unsafe-inline'",
-  // `data:` is how mammoth embeds images extracted from a .docx.
   "img-src 'self' app: data: blob:",
   "font-src 'self' app: data:",
-  // Chromium's built-in PDF viewer renders a stored file in an iframe.
-  "frame-src app: blob:",
+  "frame-src 'none'",
   process.env.NODE_ENV === 'production'
     ? "connect-src 'self' app:"
     : "connect-src 'self' app: ws://localhost:3100 http://localhost:3100",
@@ -54,38 +55,18 @@ const CSP = [
 ].join('; ')
 
 /**
- * Applies the saved appearance before the first paint.
+ * Applies the saved theme and zoom before the first paint, so the light theme
+ * does not flash dark on every launch. React cannot do it: reading storage
+ * during the first render would disagree with the prerendered HTML.
  *
- * Without this the window draws in the dark default, React mounts, and only
- * then does the chosen theme arrive — a white flash on the light theme, on
- * every launch. React cannot prevent it: reading `localStorage` during the
- * first render would disagree with the prerendered HTML and the tree would be
- * thrown away.
- *
- * So it runs synchronously in `<head>`, before `<body>` exists. It is
- * deliberately dumb — it validates, sets variables, and gives up silently. The
- * parse that actually decides the session's state is `parsePrefs` in
- * lib/prefs.tsx, which runs a moment later and overwrites all of this.
- *
- * `--font-stack-*` are defined in globals.css, so the names below are the only
- * thing duplicated here — never a font list. `KEY` and the variable names must
- * stay in step with `PREFS_KEY` and `apply()` in lib/prefs.tsx.
- *
- * The preload bridge is installed before any page script runs, which is why the
- * zoom factor can be restored from here too.
+ * The key and the rules must stay in step with lib/prefs.tsx.
  */
 const PREPAINT = `
 try {
-  var KEY = 'kb.prefs';
-  var p = JSON.parse(localStorage.getItem(KEY) || '{}');
-  var r = document.documentElement;
-  var safe = /^[a-z]+$/;
-  if (['dark','light','sepia','contrast'].indexOf(p.theme) >= 0) r.dataset.theme = p.theme;
-  if (safe.test(p.uiFont || '')) r.style.setProperty('--ui-font', 'var(--font-stack-' + p.uiFont + ')');
-  if (safe.test(p.docFont || '')) r.style.setProperty('--doc-font', 'var(--font-stack-' + p.docFont + ')');
-  if (safe.test(p.monoFont || '')) r.style.setProperty('--mono-font', 'var(--font-stack-' + p.monoFont + ')');
-  if (typeof p.contentScale === 'number' && p.contentScale > 0)
-    r.style.setProperty('--content-scale', String(p.contentScale));
+  var p = JSON.parse(localStorage.getItem('kb.prefs.v3') || '{}');
+  var light = p.theme === 'light' ||
+    (p.theme === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
   if (typeof p.appZoom === 'number' && p.appZoom > 0 && window.knowledgeHub)
     window.knowledgeHub.view.setZoomFactor(p.appZoom);
 } catch (e) {}
@@ -93,7 +74,7 @@ try {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="vi">
+    <html lang="vi" data-theme="dark" suppressHydrationWarning>
       <head>
         <meta httpEquiv="Content-Security-Policy" content={CSP} />
         {/* Inline on purpose: an external file would be fetched after paint,

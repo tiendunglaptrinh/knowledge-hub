@@ -2,8 +2,7 @@
 //
 // Written by hand rather than pulled from an icon library because the project
 // has no image dependency and does not need one for a shape this simple: a
-// rounded tile in the application's own surface colours with three accent bars
-// standing in for lines of a document.
+// tick on a blue tile.
 //
 // The .ico wraps a PNG payload, which Windows has supported since Vista and
 // which electron-builder accepts. Antialiasing is 3x supersampling — cheap,
@@ -24,14 +23,22 @@ const OUT_DIR = path.join(ROOT, 'build')
 const SS = 3 // supersampling factor
 
 /** Tokens copied from renderer/src/app/globals.css. */
-const SURFACE_TOP = [0x1b, 0x25, 0x40]
-const SURFACE_BOTTOM = [0x0b, 0x10, 0x20]
-const BORDER = [0x38, 0xbd, 0xf8]
-const BARS = [
-  { y: 0.30, x0: 0.24, x1: 0.76, rgb: [0x38, 0xbd, 0xf8], a: 1.0 },
-  { y: 0.50, x0: 0.24, x1: 0.64, rgb: [0x7d, 0xd3, 0xfc], a: 0.85 },
-  { y: 0.70, x0: 0.24, x1: 0.53, rgb: [0x38, 0xbd, 0xf8], a: 0.5 },
+const TILE = [0x0c, 0x66, 0xe4]
+const TICK_INK = [0xff, 0xff, 0xff]
+
+/** The tick, as fractions of the tile. */
+const TICK = [
+  [0.25, 0.53],
+  [0.42, 0.7],
+  [0.75, 0.32],
 ]
+
+function distanceToSegment(px, py, [ax, ay], [bx, by]) {
+  const vx = bx - ax
+  const vy = by - ay
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+  return Math.hypot(px - ax - t * vx, py - ay - t * vy)
+}
 
 /** Signed distance to a rounded rectangle; negative inside. */
 function sdRoundRect(px, py, x0, y0, x1, y1, r) {
@@ -45,41 +52,25 @@ function sdRoundRect(px, py, x0, y0, x1, y1, r) {
   return inside ? Math.max(-Math.min(px - x0, x1 - px, py - y0, y1 - py), d - r) : d - r
 }
 
-function overlay(dst, src, alpha) {
-  // src over dst, both straight (non-premultiplied) RGB with a scalar alpha
-  for (let c = 0; c < 3; c += 1) dst[c] = dst[c] * (1 - alpha) + src[c] * alpha
-}
-
 function renderRgba(size) {
   const S = size * SS
   const acc = new Float64Array(size * size * 4)
 
-  const tileR = S * 0.22
-  const barH = S * 0.085
-  const barR = barH / 2
+  const tileR = S * 0.14
 
   for (let sy = 0; sy < S; sy += 1) {
     for (let sx = 0; sx < S; sx += 1) {
       const inTile = sdRoundRect(sx + 0.5, sy + 0.5, 0, 0, S, S, tileR) <= 0
       if (!inTile) continue
 
-      // vertical gradient background
-      const t = sy / S
-      const px = [
-        SURFACE_TOP[0] + (SURFACE_BOTTOM[0] - SURFACE_TOP[0]) * t,
-        SURFACE_TOP[1] + (SURFACE_BOTTOM[1] - SURFACE_TOP[1]) * t,
-        SURFACE_TOP[2] + (SURFACE_BOTTOM[2] - SURFACE_TOP[2]) * t,
-      ]
-
-      // thin accent rim, fading inward
-      const rim = -sdRoundRect(sx + 0.5, sy + 0.5, 0, 0, S, S, tileR)
-      if (rim < S * 0.012) overlay(px, BORDER, 0.22 * (1 - rim / (S * 0.012)))
-
-      for (const bar of BARS) {
-        const cy = S * bar.y
-        const d = sdRoundRect(sx + 0.5, sy + 0.5, S * bar.x0, cy - barH / 2, S * bar.x1, cy + barH / 2, barR)
-        if (d <= 0) overlay(px, bar.rgb, bar.a)
-      }
+      const x = (sx + 0.5) / S
+      const y = (sy + 0.5) / S
+      let px = TILE
+      const tick = Math.min(
+        distanceToSegment(x, y, TICK[0], TICK[1]),
+        distanceToSegment(x, y, TICK[1], TICK[2]),
+      )
+      if (tick <= 0.07) px = TICK_INK
 
       const di = ((sy / SS) | 0) * size * 4 + (((sx / SS) | 0) * 4)
       acc[di] += px[0]

@@ -1,9 +1,7 @@
 /**
- * Notes — the things you write here, rather than the files you brought.
+ * Notes — the things worth keeping: a trick, a method, a way of working.
  *
- * Structurally the simplest service in the application: one table, no assets,
- * no category, no tags. It still follows the same three-phase shape as
- * `ItemService`, because the reason for that shape has not changed:
+ * One table and one file per note, written in three phases:
  *
  *   1. sync, before the transaction — validate and normalise
  *   2. sync, inside one transaction — the row and its index entry, together
@@ -27,7 +25,6 @@ import { newId, nowIso } from '../../core/domain/ids'
 import {
   DEFAULT_NOTE_FORMAT,
   DEFAULT_NOTE_KIND,
-  KIND_REQUIRING_DUE_DATE,
   isNoteFormat,
   isNoteKind,
   noteFilename,
@@ -86,8 +83,7 @@ export class NoteService {
       kind,
       format: input.format === undefined ? DEFAULT_NOTE_FORMAT : requireFormat(input.format),
       content: input.content ?? '',
-      dueAt: normaliseDue(input.dueAt ?? null, kind),
-      doneAt: null,
+      pinned: false,
       relPath: '',
       createdAt: at,
       updatedAt: at,
@@ -104,34 +100,17 @@ export class NoteService {
   async update(input: UpdateNoteInput): Promise<Note> {
     const current = this.require(input.id)
 
-    const kind = input.kind === undefined ? current.kind : requireKind(input.kind)
-
-    // `dueAt` has three states and they are all meaningful: absent leaves the
-    // date alone, null clears it, a string sets it. Collapsing the first two
-    // would make every metadata edit silently drop the deadline.
-    const dueAt = input.dueAt === undefined ? current.dueAt : normaliseDue(input.dueAt, kind)
-    if (dueAt === null && kind === KIND_REQUIRING_DUE_DATE) {
-      throw new AppError(ErrorCode.NOTE_DUE_REQUIRED, 'a deadline note needs a due date', { kind })
-    }
-
-    // Ticking an already-done note keeps the original completion time rather
-    // than moving it, so "finished last Tuesday" stays true.
-    const doneAt =
-      input.done === undefined
-        ? current.doneAt
-        : input.done
-          ? (current.doneAt ?? nowIso())
-          : null
-
     const next: Note = {
       ...current,
       title: input.title === undefined ? current.title : normaliseTitle(input.title),
-      kind,
-      format: input.format === undefined ? current.format : requireFormat(input.format),
+      kind: input.kind === undefined ? current.kind : requireKind(input.kind),
       content: input.content === undefined ? current.content : input.content,
-      dueAt,
-      doneAt,
-      updatedAt: nowIso(),
+      pinned: input.pinned === undefined ? current.pinned : input.pinned === true,
+      // Pinning is not an edit, so on its own it does not make a note recent.
+      updatedAt:
+        input.title === undefined && input.kind === undefined && input.content === undefined
+          ? current.updatedAt
+          : nowIso(),
     }
 
     this.uow.run(() => {
@@ -201,27 +180,6 @@ function normaliseTitle(raw: string): string {
     })
   }
   return title
-}
-
-/**
- * Anything the caller sends is re-expressed as an ISO-8601 UTC string, so a
- * value from a browser `datetime-local` field and one from a future importer
- * end up identical in the column — which matters, because the list is ordered
- * by string comparison on it.
- */
-function normaliseDue(raw: string | null, kind: string): string | null {
-  if (raw === null || raw.trim().length === 0) {
-    if (kind === KIND_REQUIRING_DUE_DATE) {
-      throw new AppError(ErrorCode.NOTE_DUE_REQUIRED, 'a deadline note needs a due date', { kind })
-    }
-    return null
-  }
-
-  const parsed = new Date(raw)
-  if (Number.isNaN(parsed.getTime())) {
-    throw new AppError(ErrorCode.NOTE_DUE_INVALID, `not a usable date: ${raw}`, { dueAt: raw })
-  }
-  return parsed.toISOString()
 }
 
 function requireKind(value: string): NoteKind {

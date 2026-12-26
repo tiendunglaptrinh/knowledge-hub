@@ -1,6 +1,6 @@
 # 0006 · Render each format where it is cheapest, and decline the rest
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0010](0010-a-calendar-not-a-library.md)
 **Date:** 2026-08-01
 
 ## Context

@@ -1,6 +1,6 @@
 # 0009 · A composed document is an ordinary asset, and assets become editable
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0010](0010-a-calendar-not-a-library.md)
 **Date:** 2026-08-02
 
 ## Context

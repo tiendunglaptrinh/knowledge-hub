@@ -236,6 +236,74 @@ CREATE INDEX ix_checklist_tasks_due    ON checklist_tasks (due_at)
   WHERE due_at IS NOT NULL AND status <> 'done';
 `,
   },
+  {
+    version: 5,
+    name: 'deadlines',
+    sql: `
+-- Deadlines --------------------------------------------------------------------
+-- 'YYYY-MM-DD' and 'HH:MM' on the user's own calendar, not a UTC instant: an
+-- exam at 07:30 is at 07:30, and "no time given" has to be representable.
+CREATE TABLE deadlines (
+  id          TEXT NOT NULL PRIMARY KEY,
+  title       TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'other'
+                CHECK (kind IN ('exam','class','meeting','submit','other')),
+  day         TEXT NOT NULL,
+  time        TEXT,
+  end_time    TEXT,
+  place       TEXT,
+  note        TEXT,
+  -- Shared by the rows one weekly repeat created. Not a foreign key: there is
+  -- no series entity, only occurrences that remember they came together.
+  series_id   TEXT,
+  done_at     TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  CHECK (end_time IS NULL OR time IS NOT NULL)
+);
+
+CREATE INDEX ix_deadlines_day    ON deadlines (day, time);
+CREATE INDEX ix_deadlines_series ON deadlines (series_id, day) WHERE series_id IS NOT NULL;
+
+-- Every dated note becomes a deadline. It is copied, not moved: the note keeps
+-- its full body, and the deadline carries the first 2000 characters of it.
+INSERT INTO deadlines (id, title, kind, day, time, note, done_at, created_at, updated_at)
+SELECT lower(hex(randomblob(16))), title,
+       CASE kind WHEN 'meeting' THEN 'meeting' ELSE 'other' END,
+       date(due_at, 'localtime'), strftime('%H:%M', due_at, 'localtime'),
+       nullif(trim(substr(content, 1, 2000)), ''), done_at, created_at, updated_at
+  FROM notes
+ WHERE due_at IS NOT NULL AND date(due_at) IS NOT NULL;
+
+-- Notes ------------------------------------------------------------------------
+-- Rebuilt because SQLite cannot alter a CHECK. The old kinds described when a
+-- note was written; the new ones describe what it is for.
+CREATE TABLE notes_v5 (
+  id          TEXT    NOT NULL PRIMARY KEY,
+  title       TEXT    NOT NULL,
+  kind        TEXT    NOT NULL DEFAULT 'other'
+                CHECK (kind IN ('trick','method','workflow','other')),
+  format      TEXT    NOT NULL DEFAULT 'markdown' CHECK (format IN ('markdown','text')),
+  content     TEXT    NOT NULL DEFAULT '',
+  pinned      INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  rel_path    TEXT    NOT NULL DEFAULT '',
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+
+INSERT INTO notes_v5 (id, title, kind, format, content, rel_path, created_at, updated_at)
+SELECT id, title, CASE kind WHEN 'snippet' THEN 'trick' ELSE 'other' END,
+       format, content, rel_path, created_at, updated_at
+  FROM notes;
+
+DROP TABLE notes;
+ALTER TABLE notes_v5 RENAME TO notes;
+CREATE INDEX ix_notes_order ON notes (pinned DESC, updated_at DESC);
+
+-- categories, items, assets, tags and items_fts are left exactly as they are.
+-- The application no longer reads them, but they index files the user owns.
+`,
+  },
 ]
 
 /** The version a freshly migrated database ends up at. */

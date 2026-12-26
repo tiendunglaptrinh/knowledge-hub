@@ -3,6 +3,79 @@
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] — 2026-12-26
+
+### Changed
+
+- Board cards follow Jira's: a coloured stripe for priority (or group, in a module), outlined labels,
+  a priority icon. Each column scrolls on its own and quick add sits under the last card.
+- Denser layout everywhere, in Inter instead of Be Vietnam Pro: smaller headings, flat groups, thin
+  borders in place of filled boxes, outlined buttons and labels.
+- Done tasks are no longer struck through.
+
+## [0.3.3] — 2026-12-26
+
+### Changed
+
+- The list is a table with priority, due and status columns. The status is a coloured label that
+  changes it: *Cần làm*, *Đang làm*, *Xong*. The board keeps its two columns.
+- Colours match Jira's current dark theme: neutral greys, lime for done, blue for in progress.
+
+## [0.3.2] — 2026-12-26
+
+### Added
+
+- **Thêm việc**: one form for a task and its sub-tasks, saved together. Editing a task uses it too.
+- Checklists show as a board or as a list. The choice is remembered.
+- Sub-tasks can be dragged between columns on their own. A partly done task shows in both.
+- Modules have a board as well.
+
+### Changed
+
+- The board has two columns, *Việc cần làm* and *Xong*. *Đang làm* is no longer shown or offered.
+
+## [0.3.1] — 2026-12-26
+
+### Changed
+
+- A new look after Jira's conventions, dark by default, replacing the green wall calendar.
+- A day's checklist is a board: *Cần làm*, *Đang làm*, *Xong*. Drag a card, or tick it.
+- A module is four folding groups, with the status changeable on each row.
+- Clicking a task opens a dialog with its name, status, priority, due time and description.
+
+## [0.3.0] — 2026-12-26
+
+The application is now a desk calendar: deadlines, checklists, notes and statistics. Why is in
+[ADR 0010](docs/adr/0010-a-calendar-not-a-library.md).
+
+### Added
+
+- **Deadlines** as their own entity: exams, classes, meetings and hand-ins, with a time range, a
+  place or link, and weekly repeats. A missed hand-in is overdue; a class that has happened is past.
+- **Carry over**: copies yesterday's unfinished tasks into today.
+- **Statistics** per day of a month and per month of a year.
+- Paste a multi-line list to add several tasks. Drag a task into another group to change its
+  priority; `Alt`+`↑`/`↓` does the same from the keyboard.
+- Notes can be pinned.
+- The database is copied to `knowledge.db.bak-v<n>` before any migration.
+
+### Changed
+
+- The interface, entirely. It opens on today's checklist.
+- Notes save themselves. Their kinds are now trick, method, workflow and other.
+- Date and time fields follow Vietnamese formats.
+- Settings are light/dark/system, zoom, the data folder and the version.
+
+### Removed
+
+- Categories, documents, attachments, tags and the document editor, with their IPC channels
+  and the `mammoth` dependency. The files stay in the vault's `assets/`, and the old tables stay
+  in the database, unread.
+
+### Upgrading
+
+Schema v5. A 0.2 build refuses a vault that 0.3 has opened; `knowledge.db.bak-v4` is the way back.
+
 ## [0.2.0] — 2026-09-05
 
 Planned work is tracked in [docs/11-roadmap.md](docs/11-roadmap.md).

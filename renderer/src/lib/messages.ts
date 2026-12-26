@@ -15,22 +15,17 @@ const MESSAGES: Record<string, string> = {
   [ErrorCode.UNKNOWN]: 'Đã xảy ra lỗi không mong muốn. Xem log ứng dụng để biết chi tiết.',
   [ErrorCode.VALIDATION_FAILED]: 'Dữ liệu nhập chưa hợp lệ.',
 
-  [ErrorCode.CATEGORY_NOT_FOUND]: 'Không tìm thấy nhóm này.',
-  [ErrorCode.CATEGORY_NAME_REQUIRED]: 'Vui lòng nhập tên nhóm.',
-  [ErrorCode.CATEGORY_NAME_TOO_LONG]: 'Tên nhóm quá dài (tối đa 60 ký tự).',
-  [ErrorCode.CATEGORY_NAME_DUPLICATE]: 'Tên nhóm này đã tồn tại.',
-  [ErrorCode.CATEGORY_NOT_EMPTY]:
-    'Nhóm vẫn còn tài liệu bên trong. Hãy chuyển hoặc xoá các tài liệu đó trước.',
-
-  [ErrorCode.ITEM_NOT_FOUND]: 'Không tìm thấy tài liệu này.',
-  [ErrorCode.ITEM_TITLE_REQUIRED]: 'Vui lòng nhập tiêu đề.',
-  [ErrorCode.ITEM_TITLE_TOO_LONG]: 'Tiêu đề quá dài (tối đa 200 ký tự).',
+  [ErrorCode.DEADLINE_NOT_FOUND]: 'Không tìm thấy deadline này. Có thể nó đã bị xoá.',
+  [ErrorCode.DEADLINE_TITLE_REQUIRED]: 'Hãy nhập tên deadline.',
+  [ErrorCode.DEADLINE_TITLE_TOO_LONG]: 'Tên deadline quá dài (tối đa 200 ký tự).',
+  [ErrorCode.DEADLINE_DAY_INVALID]: 'Ngày không hợp lệ. Hãy chọn lại.',
+  [ErrorCode.DEADLINE_TIME_INVALID]: 'Giờ chưa hợp lệ. Giờ kết thúc phải sau giờ bắt đầu.',
+  [ErrorCode.DEADLINE_REPEAT_INVALID]:
+    'Ngày kết thúc lặp phải sau ngày bắt đầu và trong vòng một năm.',
 
   [ErrorCode.NOTE_NOT_FOUND]: 'Không tìm thấy ghi chú này.',
   [ErrorCode.NOTE_TITLE_REQUIRED]: 'Vui lòng nhập tiêu đề ghi chú.',
   [ErrorCode.NOTE_TITLE_TOO_LONG]: 'Tiêu đề ghi chú quá dài (tối đa 200 ký tự).',
-  [ErrorCode.NOTE_DUE_INVALID]: 'Thời hạn không hợp lệ. Hãy chọn lại ngày giờ.',
-  [ErrorCode.NOTE_DUE_REQUIRED]: 'Ghi chú loại “Hạn chót” cần có thời hạn cụ thể.',
 
   [ErrorCode.CHECKLIST_NOT_FOUND]: 'Không tìm thấy checklist này.',
   [ErrorCode.CHECKLIST_TITLE_REQUIRED]: 'Checklist module cần có tiêu đề.',
@@ -41,8 +36,7 @@ const MESSAGES: Record<string, string> = {
   [ErrorCode.CHECKLIST_DAY_INVALID]: 'Ngày không hợp lệ. Hãy chọn lại.',
   [ErrorCode.CHECKLIST_DAY_TAKEN]:
     'Ngày này đã có checklist rồi. Hãy mở checklist của ngày đó và thêm việc vào.',
-  [ErrorCode.CHECKLIST_EMPTY]:
-    'Checklist phải có ít nhất một việc. Muốn bỏ hết thì hãy xoá cả checklist.',
+  [ErrorCode.CHECKLIST_EMPTY]: 'Checklist ngày phải có ít nhất một việc.',
   [ErrorCode.CHECKLIST_TOO_MANY_TASKS]: 'Một checklist chỉ chứa tối đa 500 việc.',
   [ErrorCode.CHECKLIST_DUE_INVALID]: 'Hạn chót không hợp lệ. Hãy chọn lại ngày giờ.',
 
@@ -55,17 +49,6 @@ const MESSAGES: Record<string, string> = {
     'Chỉ đổi được thứ tự giữa các việc cùng cấp trong một checklist.',
   [ErrorCode.CHECKLIST_TASK_PRIORITY_MISMATCH]:
     'Không thể kéo việc lên trên một việc có độ ưu tiên cao hơn. Hãy đổi mức ưu tiên trước.',
-
-  [ErrorCode.ASSET_NOT_FOUND]: 'Không tìm thấy tệp này.',
-  [ErrorCode.ASSET_FILE_MISSING]:
-    'Tệp có trong danh mục nhưng không còn trên ổ đĩa. Có thể nó đã bị xoá bên ngoài ứng dụng.',
-  [ErrorCode.ASSET_TOO_LARGE]: 'Tệp vượt quá giới hạn 200 MB.',
-  [ErrorCode.ASSET_UNREADABLE]: 'Không đọc được tệp này.',
-  [ErrorCode.ASSET_RENDER_FAILED]:
-    'Không hiển thị được nội dung tệp. Hãy thử mở bằng ứng dụng ngoài.',
-  [ErrorCode.ASSET_NAME_REQUIRED]: 'Vui lòng nhập tên tài liệu.',
-  [ErrorCode.ASSET_NOT_EDITABLE]:
-    'Chỉ sửa được trực tiếp tệp Markdown và văn bản. Các định dạng khác hãy mở bằng ứng dụng ngoài.',
 
   [ErrorCode.UPDATE_CHECK_FAILED]:
     'Không kiểm tra được bản mới. Có thể máy đang mất mạng — thử lại sau.',

@@ -9,36 +9,14 @@
 import type { Note, NoteFormat, NoteKind } from '../../shared/types'
 import { extensionForFormat } from '../../shared/text-format'
 
-/**
- * Every kind, in the order the UI offers them. Mirrors the `CHECK` constraint
- * in migration 2 — the two are kept in step by hand, and `NoteKind` makes a
- * disagreement between this list and the type a compile error.
- */
-export const NOTE_KINDS: readonly NoteKind[] = [
-  'study',
-  'daily',
-  'deadline',
-  'task',
-  'idea',
-  'meeting',
-  'snippet',
-  'other',
-]
+/** Mirrors the `CHECK` constraint in migration 5; kept in step by hand. */
+export const NOTE_KINDS: readonly NoteKind[] = ['trick', 'method', 'workflow', 'other']
 
 export const NOTE_FORMATS: readonly NoteFormat[] = ['markdown', 'text']
 
 /** The kind assigned when the caller does not choose one. */
-export const DEFAULT_NOTE_KIND: NoteKind = 'study'
+export const DEFAULT_NOTE_KIND: NoteKind = 'other'
 export const DEFAULT_NOTE_FORMAT: NoteFormat = 'markdown'
-
-/**
- * The only kind that insists on a date.
- *
- * A note labelled *Hạn chót* with no deadline is not a deadline; it also
- * cannot do the one thing the label promises, which is to sort itself to the
- * top of the list before the date arrives.
- */
-export const KIND_REQUIRING_DUE_DATE: NoteKind = 'deadline'
 
 export function isNoteKind(value: unknown): value is NoteKind {
   return typeof value === 'string' && (NOTE_KINDS as readonly string[]).includes(value)
@@ -78,8 +56,7 @@ export function toNoteFile(note: Note): string {
     `title: ${quote(note.title)}`,
     `kind: ${quote(note.kind)}`,
     `format: ${quote(note.format)}`,
-    `dueAt: ${note.dueAt === null ? 'null' : quote(note.dueAt)}`,
-    `doneAt: ${note.doneAt === null ? 'null' : quote(note.doneAt)}`,
+    `pinned: ${note.pinned}`,
     `createdAt: ${quote(note.createdAt)}`,
     `updatedAt: ${quote(note.updatedAt)}`,
     '---',

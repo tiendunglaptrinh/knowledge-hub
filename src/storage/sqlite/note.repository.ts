@@ -5,33 +5,19 @@ import { toNote, toNoteSummary, type NoteRow, type NoteSummaryRow } from './rows
 import { toMatchExpression } from './fts'
 
 /** Bind object for UPDATE — `createdAt` is immutable, so it is not bound. */
-type NoteUpdateParams = Omit<Note, 'createdAt'>
+type NoteUpdateParams = Omit<Note, 'createdAt' | 'pinned'> & { pinned: number }
+type NoteInsertParams = Omit<Note, 'pinned'> & { pinned: number }
 
 /** Characters of the body kept for the card preview. */
-const EXCERPT_CHARS = 280
+const EXCERPT_CHARS = 200
 
-/**
- * Ordering, in one place.
- *
- *   1. open before done              — a ticked-off note is history
- *   2. dated before undated          — a deadline is the reason to look here
- *   3. earliest due first            — overdue floats to the very top
- *   4. most recently edited          — for everything the above cannot separate
- *
- * `length(content)` is counted in SQLite rather than after mapping so the body
- * of a long note never crosses the repository boundary just to be measured.
- */
 const NOTE_SUMMARY_SELECT = `
-  SELECT n.id, n.title, n.kind, n.format, n.due_at, n.done_at, n.rel_path,
+  SELECT n.id, n.title, n.kind, n.format, n.pinned, n.rel_path,
          n.created_at, n.updated_at,
-         substr(n.content, 1, ${EXCERPT_CHARS}) AS excerpt,
-         length(n.content)                      AS content_length
+         substr(n.content, 1, ${EXCERPT_CHARS}) AS excerpt
     FROM notes n
    {{WHERE}}
-   ORDER BY (n.done_at IS NOT NULL) ASC,
-            (n.due_at IS NULL)      ASC,
-            n.due_at                ASC,
-            n.updated_at            DESC
+   ORDER BY n.pinned DESC, n.updated_at DESC
    LIMIT ?
 `
 
@@ -66,17 +52,17 @@ export class SqliteNoteRepository implements NoteRepository {
 
       findById: db.prepare<[string], NoteRow>(`SELECT * FROM notes WHERE id = ?`),
 
-      insert: db.prepare<Note>(`
+      insert: db.prepare<NoteInsertParams>(`
         INSERT INTO notes
-          (id, title, kind, format, content, due_at, done_at, rel_path, created_at, updated_at)
+          (id, title, kind, format, content, pinned, rel_path, created_at, updated_at)
         VALUES
-          (@id, @title, @kind, @format, @content, @dueAt, @doneAt, @relPath, @createdAt, @updatedAt)
+          (@id, @title, @kind, @format, @content, @pinned, @relPath, @createdAt, @updatedAt)
       `),
 
       update: db.prepare<NoteUpdateParams>(`
         UPDATE notes
            SET title = @title, kind = @kind, format = @format, content = @content,
-               due_at = @dueAt, done_at = @doneAt, rel_path = @relPath,
+               pinned = @pinned, rel_path = @relPath,
                updated_at = @updatedAt
          WHERE id = @id
       `),
@@ -119,12 +105,13 @@ export class SqliteNoteRepository implements NoteRepository {
   }
 
   insert(note: Note): void {
-    this.stmt.insert.run(note)
+    // better-sqlite3 binds numbers, not booleans.
+    this.stmt.insert.run({ ...note, pinned: note.pinned ? 1 : 0 })
   }
 
   update(note: Note): void {
     const { createdAt: _createdAt, ...params } = note
-    this.stmt.update.run(params)
+    this.stmt.update.run({ ...params, pinned: note.pinned ? 1 : 0 })
   }
 
   delete(id: string): void {

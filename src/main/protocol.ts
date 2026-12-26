@@ -1,10 +1,5 @@
 /**
- * The `app://` scheme.
- *
- * Two hosts, one handler:
- *
- *   app://kb/...      the statically exported Next.js renderer (packaged only)
- *   app://asset/...   a file inside the vault
+ * The `app://` scheme: `app://kb/...` serves the statically exported renderer.
  *
  * Why a custom scheme instead of `file://`:
  *   - `file://` has an opaque origin, which disables `fetch`, `localStorage`
@@ -13,16 +8,13 @@
  *   - registering the scheme as `standard` and `secure` gives the renderer a
  *     real, stable origin and lets a sane CSP apply
  *
- * The vault host is why `resolve()` in FsAssetStore refuses traversal: this
- * handler turns a renderer-supplied string into a filesystem read, so it is
- * the one place where a `../` would matter.
+ * Nothing in the vault is reachable through it.
  */
 
 import { app, net, protocol } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { FsAssetStore } from '../storage/fs/asset-store'
 import { logger } from './logger'
 
 export const APP_SCHEME = 'app'
@@ -40,7 +32,6 @@ export function registerAppScheme(): void {
         standard: true, // gives the scheme a parsable origin
         secure: true, // treated as a secure context, like https
         supportFetchAPI: true,
-        stream: true, // range requests — the PDF viewer needs these
         codeCache: true,
       },
     },
@@ -55,24 +46,13 @@ export function registerAppScheme(): void {
  * in production but the script's own directory when a tool under `scripts/`
  * boots the stack directly.
  */
-export function installAppProtocol(store: FsAssetStore, rendererRootOverride?: string): void {
+export function installAppProtocol(rendererRootOverride?: string): void {
   const rendererRoot = rendererRootOverride ?? path.join(app.getAppPath(), 'renderer', 'out')
 
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url)
 
     try {
-      if (url.hostname === 'asset') {
-        // decodeURIComponent per segment, mirroring how assetUrl() encoded it
-        const relPath = url.pathname
-          .replace(/^\//, '')
-          .split('/')
-          .map(decodeURIComponent)
-          .join('/')
-
-        return net.fetch(pathToFileURL(store.resolve(relPath)).toString())
-      }
-
       if (url.hostname === 'kb') {
         // Static export path mapping. With `trailingSlash: true` Next emits
         // `out/<route>/index.html`, so a directory-looking path resolves to

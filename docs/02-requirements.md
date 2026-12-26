@@ -1,5 +1,9 @@
 # 02 · Requirements
 
+> **Written for 0.2.** Version 0.3 removed categories, items and assets and added deadlines, so parts
+> of this document no longer match the code. See [ADR 0010](adr/0010-a-calendar-not-a-library.md) and
+> the [changelog](../CHANGELOG.md); where they disagree with this page, they are right.
+
 Status values: **Built** — implemented and covered by `npm run smoke` or a screenshot.
 **Planned** — see [11-roadmap.md](11-roadmap.md). Nothing here is marked Built unless it
 actually is.

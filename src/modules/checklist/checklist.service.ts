@@ -8,18 +8,16 @@
  *   1. sync, before the transaction — validate and normalise
  *   2. sync, inside one transaction — the plan and every task, together
  *
- * "Together" is the point. A checklist may not exist without at least one
- * task, so creating one is a single atomic write of a parent row and its
- * children; a create that failed halfway would leave exactly the empty plan
- * the rule forbids.
+ * "Together" is the point: a create that failed halfway would leave a daily
+ * plan with nothing in it, which is exactly the state the rules forbid.
  *
  * Three rules are enforced here and nowhere else, because they are the ones a
  * schema constraint cannot express:
  *
  *   - one plan per calendar day (the unique index catches the race; this
  *     catches it early enough to say something useful)
- *   - a plan is never empty — not at create, and not by deleting tasks down
- *     to zero
+ *   - a daily plan is never empty: it starts with its first task and goes away
+ *     with its last one. A module plan has a title and may stand empty
  *   - a task may only be dragged past another task of the *same* priority.
  *     The matrix orders the groups; the user orders what is inside one.
  *
@@ -29,6 +27,7 @@
 import type { ChecklistRepository, UnitOfWork } from '../../core/ports/repositories'
 import type {
   AddChecklistTaskInput,
+  CarryOverInput,
   Checklist,
   ChecklistDetail,
   ChecklistKind,
@@ -72,7 +71,7 @@ import {
 const DEFAULT_LIST_LIMIT = 100
 const MAX_LIST_LIMIT = 500
 
-/** Enough for a month of daily plans plus every module plan on the dashboard. */
+/** Enough for a full year of daily plans, which is what the year view asks for. */
 const STATS_LIMIT = 400
 
 export class ChecklistService {
@@ -207,8 +206,8 @@ export class ChecklistService {
     const title = kind === 'module' ? requireTitle(input.title) : rejectTitle(input.title)
 
     const seeds = input.tasks ?? []
-    if (seeds.length === 0) {
-      throw new AppError(ErrorCode.CHECKLIST_EMPTY, 'a checklist needs at least one task')
+    if (kind === 'daily' && seeds.length === 0) {
+      throw new AppError(ErrorCode.CHECKLIST_EMPTY, 'a daily checklist needs at least one task')
     }
     assertTaskBudget(countSeeds(seeds), 0)
 
@@ -415,27 +414,24 @@ export class ChecklistService {
   /**
    * Removes a task and its break-down.
    *
-   * Refuses to remove the last top-level task: an empty checklist is the state
-   * `create` exists to prevent, and reaching it by deletion instead would make
-   * the rule a formality. Delete the plan itself if that is what is meant.
+   * Removing a daily plan's last task removes the plan and answers `null`: a
+   * day with nothing written down is a day without a plan, and refusing the
+   * click would only send the user looking for another button that means the
+   * same thing.
    */
-  deleteTask(id: string): ChecklistDetail {
+  deleteTask(id: string): ChecklistDetail | null {
     const task = this.requireTask(id)
     const checklist = this.require(task.checklistId)
     const at = nowIso()
 
-    if (task.parentId === null) {
-      const roots = this.checklists
-        .tasksFor(checklist.id)
-        .filter((candidate) => candidate.parentId === null)
+    const emptiesDay =
+      checklist.kind === 'daily' &&
+      task.parentId === null &&
+      this.checklists.tasksFor(checklist.id).filter((t) => t.parentId === null).length <= 1
 
-      if (roots.length <= 1) {
-        throw new AppError(
-          ErrorCode.CHECKLIST_EMPTY,
-          'this is the last task; delete the checklist instead',
-          { checklistId: checklist.id },
-        )
-      }
+    if (emptiesDay) {
+      this.uow.run(() => this.checklists.delete(checklist.id))
+      return null
     }
 
     this.uow.run(() => {
@@ -445,6 +441,47 @@ export class ChecklistService {
     })
 
     return this.get(checklist.id)
+  }
+
+  /**
+   * Copies what was left undone on one day into another.
+   *
+   * Finished sub-tasks are left behind, and a task whose title the target day
+   * already has is skipped, so pressing the button twice adds nothing.
+   */
+  carryOver(input: CarryOverInput): ChecklistDetail {
+    const source = this.get(input.fromId)
+    const toDay = requireDay(input.toDay)
+    if (source.kind !== 'daily' || source.day === null || source.day >= toDay) {
+      throw new AppError(ErrorCode.CHECKLIST_DAY_INVALID, 'can only carry a daily plan forward', {
+        from: source.day,
+        to: toDay,
+      })
+    }
+
+    const target = this.findByDay(toDay)
+    const present = new Set((target?.tasks ?? []).map((task) => task.title.toLowerCase()))
+
+    const seeds: NewChecklistTask[] = source.tasks
+      .filter((task) => task.status !== 'done' && !present.has(task.title.toLowerCase()))
+      .map((task) => ({
+        title: task.title,
+        ...(task.description === null ? {} : { description: task.description }),
+        priority: task.priority ?? DEFAULT_TASK_PRIORITY,
+        children: task.children
+          .filter((child) => child.status !== 'done')
+          .map((child) => ({
+            title: child.title,
+            ...(child.description === null ? {} : { description: child.description }),
+          })),
+      }))
+
+    if (target === null) return this.create({ kind: 'daily', day: toDay, tasks: seeds })
+
+    this.uow.run(() => {
+      for (const seed of seeds) this.addTask({ checklistId: target.id, ...seed })
+    })
+    return this.get(target.id)
   }
 
   /**
@@ -602,8 +639,8 @@ export class ChecklistService {
   }
 
   /**
-   * Bumps the plan's `updatedAt` when something below it changes, the same way
-   * `ItemRepository.touch` does for an item whose asset moved.
+   * Bumps the plan's `updatedAt` when something below it changes, as
+   * editing the plan itself does.
    */
   private touch(checklist: Checklist, at: string): void {
     this.checklists.update({ ...checklist, updatedAt: at })

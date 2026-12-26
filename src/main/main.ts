@@ -2,7 +2,7 @@
  * Main process entry point.
  *
  * Responsibilities, in order: read configuration, build the container, create
- * the window, register IPC. Nothing about categories, items or files is
+ * the window, register IPC. Nothing about deadlines, plans or notes is
  * decided here — this file only owns the Electron lifecycle.
  */
 
@@ -18,6 +18,10 @@ import { logger } from './logger'
 
 // Must precede app.whenReady() — see protocol.ts.
 registerAppScheme()
+
+// Also before ready: Chromium prints date and time fields in its own UI
+// language, and en-US would show 12/26/2026 08:00 PM to a Vietnamese reader.
+app.commandLine.appendSwitch('lang', 'vi')
 
 /**
  * A second instance would open the same SQLite file and the same vault. WAL
@@ -45,7 +49,7 @@ async function bootstrap(): Promise<void> {
   logger.info(`starting Knowledge Hub (${config.isDev ? 'development' : 'packaged'})`)
 
   container = await createContainer(config)
-  installAppProtocol(container.store)
+  installAppProtocol()
   registerIpcHandlers(container)
 
   mainWindow = createWindow(config.isDev)
@@ -80,7 +84,8 @@ function createWindow(isDev: boolean): BrowserWindow {
     height: 880,
     minWidth: 960,
     minHeight: 620,
-    backgroundColor: '#0b1020',
+    // The desk colour of the default theme in globals.css.
+    backgroundColor: '#1f1f21',
     // Avoids the white flash between window creation and first paint.
     show: false,
     autoHideMenuBar: true,
@@ -93,9 +98,6 @@ function createWindow(isDev: boolean): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // Required for Chromium's built-in PDF viewer, which is what renders a
-      // stored PDF inside an <iframe>.
-      plugins: true,
       // In development the renderer is served over http from localhost, which
       // is a non-secure origin; nothing sensitive travels over it.
       webSecurity: !isDev,

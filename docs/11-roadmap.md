@@ -1,5 +1,9 @@
 # 11 · Roadmap
 
+> **Written for 0.2.** Version 0.3 removed categories, items and assets and added deadlines, so parts
+> of this document no longer match the code. See [ADR 0010](adr/0010-a-calendar-not-a-library.md) and
+> the [changelog](../CHANGELOG.md); where they disagree with this page, they are right.
+
 Nothing in this document is built. Everything here names the files it would touch, so the cost
 of an idea is visible before it is started.
 
@@ -168,7 +172,7 @@ Real versioning means an `asset_versions` table and a UI to browse it.
 ### R-11 · Light theme
 
 Would need `.doc-prose` restyled as well as the chrome. Deliberately not done — see
-[08-ui-guide.md](08-ui-guide.md#dark-only).
+[08-ui-guide.md](08-ui-guide.md).
 
 ### R-12 · Automated UI tests
 
