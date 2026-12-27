@@ -53,6 +53,7 @@ const bridge: KnowledgeHubBridge = {
     list: (input) => invoke(IpcChannel.checklistList, input),
     get: (id) => invoke(IpcChannel.checklistGet, { id }),
     getByDay: (day) => invoke(IpcChannel.checklistGetByDay, { day }),
+    linked: (day) => invoke(IpcChannel.checklistLinked, { day }),
     create: (input) => invoke(IpcChannel.checklistCreate, input),
     update: (input) => invoke(IpcChannel.checklistUpdate, input),
     remove: (id) => invoke(IpcChannel.checklistDelete, { id }),

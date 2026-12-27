@@ -109,6 +109,7 @@ ISO-8601 UTC string, because the list is ordered by string comparison on that co
 | `checklist:list` | `ChecklistListInput` | `ChecklistSummary[]` | Optional `kind` and inclusive `from`/`to` day bounds. Default 100, capped at 500 |
 | `checklist:get` | `{ id }` | `ChecklistDetail` | The plan with its task tree and its percentage |
 | `checklist:getByDay` | `{ day }` | `ChecklistDetail \| null` | `null`, not an error — "today has no plan yet" is an ordinary state |
+| `checklist:linked` | `{ day }` | `ChecklistTaskNode[]` | Module tasks with a deadline that belong on the day: unfinished ones on today, finished ones on the day they were finished. Nothing is copied |
 | `checklist:create` | `CreateChecklistInput` | `ChecklistDetail` | The plan *and* its tasks, in one transaction |
 | `checklist:update` | `UpdateChecklistInput` | `ChecklistDetail` | Metadata only; a daily plan's date is fixed once created |
 | `checklist:delete` | `{ id }` | `{ id }` | Cascades to every task |

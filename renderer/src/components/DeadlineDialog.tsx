@@ -132,7 +132,7 @@ export function DeadlineDialog({
           value={title}
           autoFocus
           maxLength={200}
-          placeholder="Thi cuối kỳ Giải tích 2"
+          placeholder="Tên deadline"
           onChange={(event) => setTitle(event.target.value)}
         />
       </Field>
@@ -193,6 +193,7 @@ export function DeadlineDialog({
       <Field id="deadline-place" label="Phòng hoặc link" optional>
         <input
           id="deadline-place"
+          placeholder="Phòng, địa chỉ hoặc link họp"
           className={inputClass}
           value={place}
           maxLength={300}
@@ -203,6 +204,7 @@ export function DeadlineDialog({
       <Field id="deadline-note" label="Ghi thêm" optional>
         <textarea
           id="deadline-note"
+          placeholder="Những điều cần nhớ"
           className={`${inputClass} min-h-20 resize-y`}
           value={note}
           maxLength={2000}

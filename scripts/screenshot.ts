@@ -129,6 +129,25 @@ async function main(): Promise<void> {
   await shoot('02-checklist-edit-task.png')
   await click(`#btn-cancel-task-${paper}`)
 
+  // A module task with a deadline is on today's list, and is the same task.
+  const subnet = await idOfTask('Hỏi lại thầy phần chia subnet')
+  assert.equal(await js(`!!document.querySelector('#btn-delete-task-${subnet}')`), false, 'deleted from its module only')
+  await click(`#tick-${subnet}`)
+  await until(`document.querySelector('#column-done #task-${subnet}')`)
+  await click(`#btn-open-module-${subnet}`)
+  await until(`document.querySelector('#module-heading') && document.querySelector('#column-done #task-${subnet}')`)
+  await click(`#tick-${subnet}`)
+  await until(`document.querySelector('#column-todo #task-${subnet}')`)
+  await click('#tab-checklist-day')
+  await until(`document.querySelector('#day-progress') && document.querySelector('#column-todo #task-${subnet}')`)
+
+  // Priority first, then the nearer deadline; no deadline comes last.
+  assert.deepEqual(
+    await js(`[...document.querySelectorAll('#column-todo > div > ul > li > .group [id^=btn-edit-task-]')].map(b => b.textContent)`),
+    ['Hỏi lại thầy phần chia subnet', 'Làm lại đề giữa kỳ', 'Dòng một', 'Hoàn thiện báo cáo môn CSDL', 'Viết tờ A4 công thức',
+      'Gửi email xin lịch bảo vệ', 'Dọn nhánh git đã merge', 'Dòng hai'],
+  )
+
   // A task and its sub-tasks, added in one form.
   await click('#btn-add-task')
   await type('#edit-title-new', 'Chuẩn bị thuyết trình')
@@ -327,7 +346,11 @@ async function seed({ checklists, deadlines, notes }: Container): Promise<void> 
         quadrant: 'do',
         children: [{ title: 'Phần định tuyến', status: 'done' }, { title: 'Phần TCP' }],
       },
-      { title: 'Hỏi lại thầy phần chia subnet', quadrant: 'do' },
+      {
+        title: 'Hỏi lại thầy phần chia subnet',
+        quadrant: 'do',
+        dueAt: new Date(new Date().setHours(23, 59, 0, 0) + 86_400_000).toISOString(),
+      },
       { title: 'Viết tờ A4 công thức', quadrant: 'schedule' },
       { title: 'Đọc thêm về HTTP/3', quadrant: 'eliminate', status: 'done' },
     ],
@@ -414,6 +437,13 @@ async function drag(from: string, onto: string): Promise<void> {
 
 async function shoot(filename: string): Promise<void> {
   await sleep(450)
+  // Whatever can be clicked says so under the pointer, on every screen.
+  assert.deepEqual(
+    await js(`[...document.querySelectorAll('button, select, summary, a[href]')]
+      .filter((el) => !el.disabled && getComputedStyle(el).cursor !== 'pointer').map((el) => el.id || el.outerHTML.slice(0, 80))`),
+    [],
+    `no pointer cursor in ${filename}`,
+  )
   const image = await window.webContents.capturePage()
   await fs.writeFile(path.join(OUT_DIR, filename), image.toPNG())
   console.log(`  wrote ${filename}`)

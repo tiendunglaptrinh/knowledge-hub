@@ -60,6 +60,7 @@ export function registerIpcHandlers(container: Container): void {
   handle(IpcChannel.checklistList, (input) => checklists.list(input))
   handle(IpcChannel.checklistGet, ({ id }) => checklists.get(id))
   handle(IpcChannel.checklistGetByDay, ({ day }) => checklists.findByDay(day))
+  handle(IpcChannel.checklistLinked, ({ day }) => checklists.linked(day))
   handle(IpcChannel.checklistCreate, (input) => checklists.create(input))
   handle(IpcChannel.checklistUpdate, (input) => checklists.update(input))
   handle(IpcChannel.checklistDelete, ({ id }) => checklists.delete(id))

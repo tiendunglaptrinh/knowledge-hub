@@ -1,6 +1,6 @@
 'use client'
 
-import { ChevronDown, ChevronRight, ChevronsUp, Equal, GripVertical, ListPlus, Plus, Trash2, X } from 'lucide-react'
+import { Boxes, ChevronDown, ChevronRight, ChevronsUp, Equal, GripVertical, ListPlus, Plus, Trash2, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 
 import type {
@@ -45,7 +45,7 @@ const COLUMN = { priority: 'w-32 shrink-0 px-2', due: 'w-32 shrink-0 px-2', stat
 /** A table of tasks: name, priority where the plan has one, due time, status. */
 export function TaskList({ tasks, header = false }: { tasks: ChecklistTaskNode[]; header?: boolean }) {
   if (tasks.length === 0) return null
-  const ranked = tasks[0]?.priority !== null
+  const ranked = tasks.some((task) => task.priority !== null || task.module)
   return (
     <div className="rounded border border-line bg-page">
       {header && (
@@ -154,6 +154,14 @@ const QUADRANT_STRIPE: Record<EisenhowerQuadrant, string> = {
   eliminate: 'bg-stripe-grey',
 }
 
+/** A task's own deadline, or the one its module gives it. */
+export const dueOf = (task: ChecklistTaskNode) => task.dueAt ?? task.module?.dueAt ?? null
+
+/** On a day, deadlines order the tasks, so only equal ones can swap places. */
+const canSwap = (a: ChecklistTaskNode, b: ChecklistTaskNode) =>
+  a.checklistId === b.checklistId &&
+  ((a.priority === null && !a.module) || dueOf(a) === dueOf(b))
+
 function TaskRow({
   task,
   board = false,
@@ -169,7 +177,7 @@ function TaskRow({
   previous?: ChecklistTaskNode | undefined
   next?: ChecklistTaskNode | undefined
 }) {
-  const { updateTask, deleteTask, moveTask, addTask, today } = useStore()
+  const { updateTask, deleteTask, moveTask, addTask, openModule, showModules, today } = useStore()
   const { dragged, setDragged } = useContext(DragContext)
 
   const child = task.parentId !== null
@@ -185,11 +193,12 @@ function TaskRow({
   const [open, setOpen] = useState(!done)
   const [drop, setDrop] = useState<'before' | 'after' | null>(null)
 
-  const due = task.dueAt ? describeDue(task.dueAt, today) : null
+  const dueAt = dueOf(task)
+  const due = dueAt ? describeDue(dueAt, today) : null
   const droppable =
     dragged !== null &&
     dragged.id !== task.id &&
-    dragged.checklistId === task.checklistId &&
+    canSwap(dragged, task) &&
     dragged.parentId === task.parentId &&
     // On a board the other column's card is the column's to catch, as a status.
     (!board || (sideOf(dragged.status) === sideOf(task.status) && dragged.quadrant === task.quadrant))
@@ -249,15 +258,33 @@ function TaskRow({
           <ListPlus />
         </IconButton>
       )}
-      <IconButton
-        id={`btn-delete-task-${task.id}`}
-        label="Xoá việc"
-        danger
-        onClick={() => (hasSteps ? setConfirming(true) : void deleteTask(task.id))}
-      >
-        <Trash2 />
-      </IconButton>
+      {/* Deleting from a day would also take the task out of its module. */}
+      {!task.module && (
+        <IconButton
+          id={`btn-delete-task-${task.id}`}
+          label="Xoá việc"
+          danger
+          onClick={() => (hasSteps ? setConfirming(true) : void deleteTask(task.id))}
+        >
+          <Trash2 />
+        </IconButton>
+      )}
     </span>
+  )
+  const { module } = task
+  const moduleLink = module && (
+    <button
+      id={`btn-open-module-${task.id}`}
+      title="Mở module này"
+      onClick={() => {
+        showModules()
+        void openModule(module.id)
+      }}
+      className="flex min-w-0 max-w-full items-center gap-1 text-left text-xs text-ink-3 hover:text-accent hover:underline"
+    >
+      <Boxes className="size-3 shrink-0" aria-hidden />
+      <span className="truncate">{module.title}</span>
+    </button>
   )
   const priority = task.priority !== null && (
     <IconButton
@@ -328,7 +355,7 @@ function TaskRow({
                 // The keyboard's way of dragging.
                 if (!event.altKey) return
                 const target = event.key === 'ArrowUp' ? previous : event.key === 'ArrowDown' ? next : null
-                if (!target) return
+                if (!target || !canSwap(task, target)) return
                 event.preventDefault()
                 void moveTask({
                   id: task.id,
@@ -347,6 +374,7 @@ function TaskRow({
                 {task.description}
               </p>
             )}
+            {moduleLink}
           </div>
 
           {card && priority}
@@ -360,6 +388,9 @@ function TaskRow({
             <span className="flex min-h-7 shrink-0 items-center">
               {ranked && (
                 <span className={COLUMN.priority}>
+                  {task.module && task.quadrant && (
+                    <span className="text-xs text-ink-2">{QUADRANT[task.quadrant].label}</span>
+                  )}
                   {task.priority && (
                     <button
                       id={`btn-star-${task.id}`}
@@ -598,6 +629,7 @@ export function TaskDialog({
       <Field id={`edit-title-${id}`} label="Tên việc">
         <input
           id={`edit-title-${id}`}
+          placeholder="Tên việc cần làm"
           className={inputClass}
           value={title}
           maxLength={200}
@@ -642,6 +674,7 @@ export function TaskDialog({
       <Field id={`edit-description-${id}`} label="Mô tả" optional>
         <textarea
           id={`edit-description-${id}`}
+          placeholder="Thông tin thêm về việc này"
           className={`${inputClass} min-h-20 resize-y`}
           value={description}
           maxLength={2000}

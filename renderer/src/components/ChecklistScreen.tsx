@@ -18,7 +18,7 @@ import {
 import { DEADLINE_KIND, QUADRANT, QUADRANTS, SIDE, sideOf, type Side } from '@/lib/labels'
 import { usePrefs, type ChecklistLayout } from '@/lib/prefs'
 import { pendingFrom, useStore } from '@/lib/store'
-import { DragContext, LineInput, TaskCards, TaskDialog, TaskDragArea, TaskList } from './TaskList'
+import { DragContext, LineInput, TaskCards, TaskDialog, TaskDragArea, TaskList, dueOf } from './TaskList'
 import {
   Button,
   ConfirmDialog,
@@ -116,12 +116,14 @@ function LayoutSwitch() {
 // ---------------------------------------------------------------------------
 
 function DayView() {
-  const { day, today, plan, leftover, deadlines, carryOver } = useStore()
+  const { day, today, plan, linked, leftover, deadlines, carryOver } = useStore()
   const { checklistLayout } = usePrefs()
 
   const pending = day === today && leftover ? pendingFrom(leftover, plan) : []
   const events = deadlines.filter((deadline) => deadline.day === day)
-  const tasks = plan?.tasks ?? []
+  const tasks = sortForDay([...(plan?.tasks ?? []), ...linked])
+  const leaves = tasks.flatMap((task) => (task.children.length > 0 ? task.children : [task]))
+  const done = leaves.filter((task) => task.status === 'done').length
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-5 pt-3">
@@ -131,13 +133,11 @@ function DayView() {
         <h2 className="font-semibold">
           {day === today ? `Hôm nay, ${formatDay(day)}` : formatDayLong(day)}
         </h2>
-        {plan && (
+        {leaves.length > 0 && (
           <>
-            <ProgressBar done={plan.progress.done} total={plan.progress.total} label="Tiến độ trong ngày" className="w-40" />
+            <ProgressBar done={done} total={leaves.length} label="Tiến độ trong ngày" className="w-40" />
             <p id="day-progress" className="tabular-nums text-ink-2">
-              {plan.progress.done === plan.progress.total
-                ? 'Xong hết'
-                : `Xong ${plan.progress.done}/${plan.progress.total}`}
+              {done === leaves.length ? 'Xong hết' : `Xong ${done}/${leaves.length}`}
             </p>
           </>
         )}
@@ -192,6 +192,18 @@ function DayView() {
       )}
     </div>
   )
+}
+
+/**
+ * The day's own tasks and the module tasks due, by priority and then by the
+ * nearer deadline. "Làm ngay" ranks with high priority and "Lên lịch" with
+ * normal. Ties keep the order the user dragged them into.
+ */
+function sortForDay(tasks: ChecklistTaskNode[]): ChecklistTaskNode[] {
+  const rank = (task: ChecklistTaskNode) =>
+    task.quadrant ? QUADRANTS.indexOf(task.quadrant) : task.priority === 'high' ? 0 : 1
+  const due = (task: ChecklistTaskNode) => dueOf(task) ?? '9999'
+  return [...tasks].sort((a, b) => rank(a) - rank(b) || due(a).localeCompare(due(b)))
 }
 
 /** One line for a task that needs nothing but a name. */
@@ -286,7 +298,7 @@ function Column({ side, tasks, children }: { side: Side; tasks: ChecklistTaskNod
 
 function WeekStrip() {
   const { day, today, week, showDay } = useStore()
-  const plans = new Map(week.map((plan) => [plan.day, plan.progress]))
+  const plans = new Map(week.map((progress) => [progress.day, progress]))
 
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -362,7 +374,7 @@ function ModuleList() {
             className={inputClass}
             value={title}
             maxLength={200}
-            placeholder="Ôn thi Mạng máy tính"
+            placeholder="Tên module"
             onChange={(event) => setTitle(event.target.value)}
           />
         </Field>
@@ -588,6 +600,7 @@ function ModuleDialog({ module, onClose }: { module: ChecklistDetail; onClose: (
       <Field id="edit-module-title" label="Tên">
         <input
           id="edit-module-title"
+          placeholder="Tên module"
           className={inputClass}
           value={title}
           autoFocus
@@ -607,6 +620,7 @@ function ModuleDialog({ module, onClose }: { module: ChecklistDetail; onClose: (
       <Field id="edit-module-description" label="Mô tả" optional>
         <textarea
           id="edit-module-description"
+          placeholder="Mô tả ngắn về module"
           className={`${inputClass} min-h-24 resize-y`}
           value={description}
           maxLength={2000}

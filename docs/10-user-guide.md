@@ -125,10 +125,22 @@ Nút **Bảng** / **Danh sách** ở góc trên đổi cách hiển thị. Ứng
 - **Ưu tiên cao**: bấm dấu `=` trên việc, dấu sẽ đổi thành mũi tên đỏ. Việc ưu tiên cao nằm trên đầu.
 - **Việc con**: tick hết việc con thì việc lớn tự xong. Tick việc lớn thì mọi việc con xong theo; bỏ
   tick việc lớn thì các việc con cũng bỏ tick.
-- **Đổi thứ tự**: kéo lên xuống, hoặc chọn tên việc rồi nhấn `Alt` + `↑` / `↓`.
+- **Thứ tự trong ngày**: ưu tiên cao lên đầu; cùng mức ưu tiên thì việc có hạn gần hơn đứng trước, việc
+  không có hạn đứng sau. Việc *Làm ngay* của module ngang với ưu tiên cao, *Lên lịch* ngang với bình thường.
+- **Đổi thứ tự** các việc cùng mức và cùng hạn: kéo lên xuống, hoặc chọn tên việc rồi nhấn `Alt` + `↑` / `↓`.
 - **Việc chưa xong hôm trước**: bấm **Chép sang hôm nay**. Checklist hôm trước giữ nguyên để thống
   kê vẫn đúng.
 - **Ngày khác**: bấm vào dải ngày phía trên. Có thể lên việc trước cho ngày mai.
+
+#### Việc từ module tự vào checklist ngày
+
+Việc trong module **có hạn** (hạn của chính việc đó, hoặc hạn của cả module) tự hiện trong checklist
+hôm nay, kèm tên module.
+
+- Chưa xong thì hôm sau việc tự có mặt trong ngày mới, không cần chép tay. Quá hạn vẫn còn đó, có nhãn trễ.
+- Tick ở checklist ngày hay ở module đều như nhau, vì đó là cùng một việc.
+- Việc xong được tính vào ngày bạn làm xong, cả trong dải ngày và trong Thống kê.
+- Việc không có hạn chỉ nằm trong module. Muốn xoá hẳn một việc thì xoá trong module.
 
 Deadline rơi vào ngày đang xem hiện ngay phía trên các việc.
 

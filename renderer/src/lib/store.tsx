@@ -26,7 +26,9 @@ import type {
   ChecklistDetail,
   ChecklistStats,
   ChecklistSummary,
+  ChecklistTaskNode,
   CreateDeadlineInput,
+  DayProgress,
   Deadline,
   MoveChecklistTaskInput,
   NewChecklistTask,
@@ -65,8 +67,10 @@ interface State {
   checklistTab: 'day' | 'module'
   /** The day on screen, its week's tallies, and its plan if it has one. */
   day: string
-  week: ChecklistSummary[]
+  week: DayProgress[]
   plan: ChecklistDetail | null
+  /** Module tasks that belong on the day on screen. The rows are the module's own. */
+  linked: ChecklistTaskNode[]
   /** The most recent earlier plan with work left in it; only while on today. */
   leftover: ChecklistDetail | null
   modules: ChecklistSummary[]
@@ -98,6 +102,7 @@ function initialState(): State {
     day: '2026-01-01',
     week: [],
     plan: null,
+    linked: [],
     leftover: null,
     modules: [],
     module: null,
@@ -210,9 +215,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const week = weekOf(day)
       const current = claim('week')
       const found = unwrap(
-        await bridge().checklist.list({ kind: 'daily', from: week[0]!, to: week[6]! }),
+        await bridge().checklist.stats({ from: week[0]!, to: week[6]! }),
       )
-      if (current()) patch({ week: found })
+      if (current()) patch({ week: found.daily.days })
     }
 
     async function loadLeftover(today: string): Promise<ChecklistDetail | null> {
@@ -230,12 +235,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     async function loadDay(day: string) {
       const current = claim('day')
-      const [plan, leftover] = await Promise.all([
+      const [plan, linked, leftover] = await Promise.all([
         bridge().checklist.getByDay(day),
+        bridge().checklist.linked(day),
         day === get().today ? loadLeftover(day) : null,
         loadWeek(day),
       ])
-      if (current()) patch({ day, plan: unwrap(plan), leftover })
+      if (current()) patch({ day, plan: unwrap(plan), linked: unwrap(linked), leftover })
+    }
+
+    async function loadLinked() {
+      const { day } = get()
+      const current = claim('linked')
+      const linked = unwrap(await bridge().checklist.linked(day))
+      if (current() && get().day === day) patch({ linked })
     }
 
     const loadModules = async () =>
@@ -272,7 +285,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async function applyPlan(changed: ChecklistDetail) {
       if (changed.kind === 'module') {
         if (get().module?.id === changed.id) patch({ module: changed })
-        await loadModules()
+        await Promise.all([loadModules(), loadLinked(), loadWeek(get().day)])
       } else {
         if (get().day === changed.day) patch({ plan: changed })
         await loadWeek(get().day)

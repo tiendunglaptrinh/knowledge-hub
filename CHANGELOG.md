@@ -3,6 +3,20 @@
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] — 2026-12-27
+
+### Added
+
+- Module tasks with a deadline, their own or the module's, show on today's checklist until they are
+  done, and then on the day they were finished. It is the same task in both places, not a copy.
+- Statistics and the week strip count them on those days.
+
+### Changed
+
+- A day's tasks are ordered by priority, then by the nearer deadline.
+- Everything clickable shows the pointer cursor.
+- Placeholders say what a field is for instead of showing a made-up example.
+
 ## [0.3.4] — 2026-12-26
 
 ### Changed

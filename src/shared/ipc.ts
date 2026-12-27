@@ -24,6 +24,7 @@ import type {
   ChecklistStats,
   ChecklistStatsInput,
   ChecklistSummary,
+  ChecklistTaskNode,
   CreateChecklistInput,
   CreateDeadlineInput,
   CreateNoteInput,
@@ -63,6 +64,7 @@ export const IpcChannel = {
   checklistList: 'checklist:list',
   checklistGet: 'checklist:get',
   checklistGetByDay: 'checklist:getByDay',
+  checklistLinked: 'checklist:linked',
   checklistCreate: 'checklist:create',
   checklistUpdate: 'checklist:update',
   checklistDelete: 'checklist:delete',
@@ -132,6 +134,7 @@ export interface ApiMap {
   [IpcChannel.checklistGet]: { req: { id: string }; res: ChecklistDetail }
   /** `null` rather than an error: "today has no plan yet" is an ordinary state. */
   [IpcChannel.checklistGetByDay]: { req: { day: string }; res: ChecklistDetail | null }
+  [IpcChannel.checklistLinked]: { req: { day: string }; res: ChecklistTaskNode[] }
   /** Creates the plan and its tasks atomically; refuses an empty daily one. */
   [IpcChannel.checklistCreate]: { req: CreateChecklistInput; res: ChecklistDetail }
   /** Metadata only. A daily plan's date is fixed once created. */
@@ -196,6 +199,8 @@ export interface KnowledgeHubBridge {
     list(input: ChecklistListInput): Promise<Result<ChecklistSummary[]>>
     get(id: string): Promise<Result<ChecklistDetail>>
     getByDay(day: string): Promise<Result<ChecklistDetail | null>>
+    /** Module tasks that belong on a day; see `ChecklistService.linked`. */
+    linked(day: string): Promise<Result<ChecklistTaskNode[]>>
     create(input: CreateChecklistInput): Promise<Result<ChecklistDetail>>
     update(input: UpdateChecklistInput): Promise<Result<ChecklistDetail>>
     remove(id: string): Promise<Result<{ id: string }>>

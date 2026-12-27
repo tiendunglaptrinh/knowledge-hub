@@ -15,6 +15,7 @@ walkthrough is in [10-user-guide.md](10-user-guide.md).
 - **Details open in a dialog**, with every field labelled.
 - **Blue is selected or primary; red is late, high priority or destructive; green is the *Xong*
   label only.**
+- **A placeholder names what goes in the field** (*Tên module*), never an invented example.
 - **Interface text is Vietnamese**, and names the action: *Thêm deadline*, not *Lưu*.
 
 ## Tokens

@@ -92,6 +92,23 @@ export function isDayString(value: unknown): value is string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
+/** The calendar day an instant falls on, on this machine's own clock. */
+export function localDay(at: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+}
+
+/**
+ * The one day a module task with a deadline shows up on, besides its module.
+ *
+ * Unfinished work is always on today's list, so it moves forward by itself at
+ * midnight; finished work stays on the day it was finished. Nothing is copied:
+ * the day reads the module's own row, so the two can never disagree.
+ */
+export function dayOfLinked(task: Pick<ChecklistTask, 'status' | 'doneAt'>, today: string): string {
+  return task.status === 'done' && task.doneAt !== null ? localDay(new Date(task.doneAt)) : today
+}
+
 /**
  * Which priority group a task belongs to, as a number.
  *

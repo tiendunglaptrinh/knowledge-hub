@@ -195,6 +195,8 @@ export interface ChecklistTaskNode extends ChecklistTask {
   children: ChecklistTaskNode[]
   /** Own progress: 1/1 for a leaf, the sub-tasks' tally for a parent. */
   progress: Progress
+  /** Set only by `checklist:linked`: the module plan this task belongs to. */
+  module?: { id: string; title: string; dueAt: IsoDateTime | null }
 }
 
 export interface ChecklistSummary extends Checklist {
@@ -208,11 +210,13 @@ export interface ChecklistDetail extends Checklist {
   progress: Progress
 }
 
-/** One day of the range in `ChecklistStats`. Only days with a plan appear. */
+/**
+ * One day of the range in `ChecklistStats`, module tasks shown that day
+ * included. Only days with something on them appear.
+ */
 export interface DayProgress {
   /** `YYYY-MM-DD`. */
   day: string
-  checklistId: string
   total: number
   done: number
   percent: number

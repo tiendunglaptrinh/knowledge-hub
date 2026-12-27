@@ -59,12 +59,14 @@ import {
   MAX_TASKS_PER_CHECKLIST,
   TASK_TITLE_MAX,
   compareTasks,
+  dayOfLinked,
   groupKeyOf,
   isChecklistKind,
   isDayString,
   isEisenhowerQuadrant,
   isTaskPriority,
   isTaskStatus,
+  localDay,
   statusFromChildren,
 } from '../../core/domain/checklist'
 
@@ -78,6 +80,7 @@ export class ChecklistService {
   constructor(
     private readonly checklists: ChecklistRepository,
     private readonly uow: UnitOfWork,
+    private readonly today: () => string = () => localDay(new Date()),
   ) {}
 
   // --------------------------------------------------------------- queries
@@ -99,6 +102,46 @@ export class ChecklistService {
   findByDay(day: string): ChecklistDetail | null {
     const found = this.checklists.findByDay(requireDay(day))
     return found ? this.detail(found) : null
+  }
+
+  /**
+   * Tasks of module plans that belong on one day: those with a deadline, their
+   * own or the module's, by the rule in `dayOfLinked`. A task broken down is
+   * trimmed to the sub-tasks that belong there.
+   */
+  linked(rawDay: string): ChecklistTaskNode[] {
+    const day = requireDay(rawDay)
+    const today = this.today()
+    const plans = this.checklists.list('module', undefined, undefined, MAX_LIST_LIMIT)
+    const byId = this.tasksByChecklist(plans)
+    const found: ChecklistTaskNode[] = []
+
+    for (const plan of plans) {
+      const module = { id: plan.id, title: plan.title ?? '', dueAt: plan.dueAt }
+      for (const task of toTree(byId.get(plan.id) ?? [])) {
+        const due = task.dueAt ?? plan.dueAt
+        if (task.children.length === 0) {
+          if (due !== null && dayOfLinked(task, today) === day) found.push({ ...task, module })
+          continue
+        }
+        const children = task.children.filter(
+          (child) => (child.dueAt ?? due) !== null && dayOfLinked(child, today) === day,
+        )
+        if (children.length === 0) continue
+        found.push({
+          ...task,
+          module,
+          children,
+          // On a past day only what was finished then is listed, so the task
+          // reads as finished there even while other sub-tasks are open.
+          status: day === today ? task.status : statusFromChildren(children),
+          progress: tally(children.map((child) => child.status)),
+        })
+      }
+    }
+
+    const dueOf = (task: ChecklistTaskNode) => task.dueAt ?? task.module?.dueAt ?? '9999'
+    return found.sort((a, b) => dueOf(a).localeCompare(dueOf(b)))
   }
 
   require(id: string): Checklist {
@@ -137,23 +180,40 @@ export class ChecklistService {
 
     const byId = this.tasksByChecklist([...daily, ...module])
 
-    const days: DayProgress[] = []
-    let dailyDone = 0
-    let dailyTotal = 0
-    let dailyCompleted = 0
+    const tallies = new Map<string, { done: number; total: number }>()
+    const add = (day: string, done: number, total: number) => {
+      const current = tallies.get(day) ?? { done: 0, total: 0 }
+      tallies.set(day, { done: current.done + done, total: current.total + total })
+    }
 
     for (const plan of daily) {
       const progress = progressOf(byId.get(plan.id) ?? [])
-      dailyDone += progress.done
-      dailyTotal += progress.total
-      if (isComplete(progress)) dailyCompleted += 1
-
       // `day` is non-null for every `daily` row — the CHECK in migration 4
       // guarantees it — but the type does not know that.
       if (plan.day !== null) {
-        days.push({ day: plan.day, checklistId: plan.id, ...toCounts(progress) })
+        add(plan.day, progress.done, progress.total)
       }
     }
+
+    // Module tasks count on the day they show up on; see `linked`.
+    const today = this.today()
+    for (const plan of module) {
+      const tasks = byId.get(plan.id) ?? []
+      const roots = new Map(tasks.map((task) => [task.id, task]))
+      for (const task of leavesOf(tasks)) {
+        const parentDue = task.parentId === null ? null : (roots.get(task.parentId)?.dueAt ?? null)
+        if ((task.dueAt ?? parentDue ?? plan.dueAt) === null) continue
+        const day = dayOfLinked(task, today)
+        if (day >= from && day <= to) add(day, task.status === 'done' ? 1 : 0, 1)
+      }
+    }
+
+    // Ascending, so the bars read left to right as a week does.
+    const days: DayProgress[] = [...tallies]
+      .map(([day, { done, total }]) => ({ day, done, total, percent: percentOf(done, total) }))
+      .sort((a, b) => a.day.localeCompare(b.day))
+    const dailyDone = days.reduce((sum, day) => sum + day.done, 0)
+    const dailyTotal = days.reduce((sum, day) => sum + day.total, 0)
 
     let moduleDone = 0
     let moduleTotal = 0
@@ -170,13 +230,12 @@ export class ChecklistService {
       from,
       to,
       daily: {
-        checklistCount: daily.length,
-        completedCount: dailyCompleted,
+        checklistCount: days.length,
+        completedCount: days.filter((day) => day.done === day.total).length,
         taskTotal: dailyTotal,
         taskDone: dailyDone,
         percent: percentOf(dailyDone, dailyTotal),
-        // Ascending, so the dashboard's bars read left to right as a week does.
-        days: days.sort((a, b) => a.day.localeCompare(b.day)),
+        days,
       },
       module: {
         checklistCount: module.length,
@@ -739,13 +798,16 @@ function tally(statuses: readonly TaskStatus[]): Progress {
  * work that finishes it.
  */
 function progressOf(tasks: readonly ChecklistTask[]): Progress {
+  return tally(leavesOf(tasks).map((task) => task.status))
+}
+
+function leavesOf(tasks: readonly ChecklistTask[]): ChecklistTask[] {
   const parents = new Set<string>()
   for (const task of tasks) {
     if (task.parentId !== null) parents.add(task.parentId)
   }
 
-  const leaves = tasks.filter((task) => !parents.has(task.id))
-  return tally(leaves.map((task) => task.status))
+  return tasks.filter((task) => !parents.has(task.id))
 }
 
 function percentOf(done: number, total: number): number {
@@ -755,10 +817,6 @@ function percentOf(done: number, total: number): number {
 
 function isComplete(progress: Progress): boolean {
   return progress.total > 0 && progress.done === progress.total
-}
-
-function toCounts(progress: Progress): { total: number; done: number; percent: number } {
-  return { total: progress.total, done: progress.done, percent: progress.percent }
 }
 
 function countSeeds(seeds: readonly NewChecklistTask[]): number {

@@ -26,6 +26,7 @@ import { FsNoteStore } from '../src/storage/fs/note-store'
 import { SqliteChecklistRepository } from '../src/storage/sqlite/checklist.repository'
 import { SqliteDeadlineRepository } from '../src/storage/sqlite/deadline.repository'
 import { SqliteNoteRepository } from '../src/storage/sqlite/note.repository'
+import { localDay } from '../src/core/domain/checklist'
 import { ChecklistService } from '../src/modules/checklist/checklist.service'
 import { DeadlineService } from '../src/modules/deadline/deadline.service'
 import { NoteService } from '../src/modules/note/note.service'
@@ -417,6 +418,42 @@ async function main(): Promise<void> {
         position: 'before',
       }),
   )
+
+  // Module tasks with a deadline show up on the daily list.
+  let clock = '2026-12-27'
+  const dated = new ChecklistService(checklistRepo, uow, () => clock)
+  const titles = (day: string) => dated.linked(day).map((t) => t.title).join()
+  const sprint = dated.create({
+    kind: 'module',
+    title: 'Sprint',
+    tasks: [
+      { title: 'BUG-1', quadrant: 'do', dueAt: new Date(2026, 11, 29, 23, 59).toISOString() },
+      { title: 'BUG-2', dueAt: new Date(2026, 11, 28, 23, 59).toISOString(), children: [{ title: 'a' }, { title: 'b' }] },
+      { title: 'Không hạn' },
+    ],
+  })
+  const [bug1, bug2] = ['BUG-1', 'BUG-2'].map((t) => sprint.tasks.find((n) => n.title === t)!)
+  const mine = (day: string) => dated.linked(day).filter((t) => t.module?.id === sprint.id)
+  check('dated module tasks are on today, nearest deadline first', mine(clock).map((t) => t.title).join() === 'BUG-2,BUG-1')
+  check('a module deadline covers its undated tasks', titles(clock).includes('Sửa lỗi cổng thanh toán'))
+  check('they are not on tomorrow yet', titles('2026-12-28') === '')
+  clock = '2026-12-28'
+  check('unfinished work moves to the next day', mine('2026-12-28').length === 2 && titles('2026-12-27') === '')
+  dated.updateTask({ id: bug1!.id, status: 'done' })
+  dated.updateTask({ id: bug2!.children[0]!.id, status: 'done' })
+  const doneAt = localDay(new Date())
+  clock = '2027-02-01'
+  check(
+    'finished work stays on the day it was finished',
+    mine(doneAt).map((t) => `${t.title}:${t.children.length}:${t.status}`).sort().join() === 'BUG-1:0:done,BUG-2:1:done',
+  )
+  check('what is left keeps moving', mine(clock).map((t) => t.children.map((c) => c.title).join()).join() === 'b')
+  check('ticking it anywhere is ticking it in the module', dated.get(sprint.id).progress.done === 2)
+  const doneDay = dated.stats({ from: doneAt, to: doneAt }).daily
+  check('the day it was finished counts it', doneDay.taskDone === 2 && doneDay.taskTotal === 2)
+  dated.updateTask({ id: bug1!.id, status: 'todo' })
+  check('un-ticking brings it back to today', mine(clock).some((t) => t.title === 'BUG-1'))
+  dated.delete(sprint.id)
 
   // The dashboard's numbers.
   const stats = checklists.stats({ from: '2026-09-01', to: '2026-09-30' })
